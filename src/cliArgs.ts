@@ -155,6 +155,7 @@ The loop:
    How much: ${GUIDE.budget}.
    ${GUIDE.stance}.
    Legend: ${GUIDE.legend}; \`diffo help guide\` has them, and one example.
+   Map: ${GUIDE.map}.
    Picture: ${PICTURE.pick}.
    An artifact is ${ARTIFACT.syntax}; \`diffo help artifact\` has the
    frame's contract and the craft — read it before your first one.
@@ -355,6 +356,7 @@ Legend: ${GUIDE.legend}:
 
 A file named as \`path\` or \`path:line\`, in backticks or in a diagram
 node, becomes a jump into the review, so the map is navigation too.
+Map: ${GUIDE.map}.
 If the changeset later shifts under the guide, ${GUIDE.update}.
 
 Say each part in plain words a reader meets cold, "worth checking as you
@@ -583,7 +585,8 @@ type it. It appears under your reply with Add as PR comment draft / Edit / Dismi
 nothing posts until the reviewer submits. Your evidence goes in --message,
 never in the comment. \`diffo help agent\` says when to attach one.
 Messages render GitHub-flavored markdown; a \`\`\`artifact fence renders an
-HTML page you write (\`diffo help artifact\`), a \`\`\`mermaid fence a diagram.
+HTML page you write (\`diffo help artifact\`), a \`\`\`mermaid fence a diagram,
+a \`\`\`changeset-map fence Diffo's live map of the change (\`diffo help guide\`).
 
 Output: {"ok":true,"threadId":"t-3","state":"…","next_step":"…"}
 
@@ -609,7 +612,8 @@ reviewer would leave the author about this: same rules as on \`reply\`. For a
 finding you can show (a case you ran, a call site the change misses), not
 for a hunch.
 Messages render GitHub-flavored markdown; a \`\`\`artifact fence renders an
-HTML page you write (\`diffo help artifact\`), a \`\`\`mermaid fence a diagram.
+HTML page you write (\`diffo help artifact\`), a \`\`\`mermaid fence a diagram,
+a \`\`\`changeset-map fence Diffo's live map of the change (\`diffo help guide\`).
 
 Output: {"ok":true,"threadId":"t-1","next_step":"…"}
 

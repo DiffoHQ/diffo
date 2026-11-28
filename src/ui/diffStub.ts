@@ -25,6 +25,10 @@ const GENERATED = [
   /\.snap$/,
 ]
 
+export function isGenerated(path: string): boolean {
+  return GENERATED.some((re) => re.test(path))
+}
+
 export function changedLineCount(file: FileChange): number {
   let n = 0
   for (const hunk of file.hunks) {
@@ -43,6 +47,6 @@ export type StubReason = 'generated' | 'large'
 export function stubReason(file: FileChange): StubReason | null {
   // Binary, image and hunkless files have their own stubs already.
   if (file.hunks.length === 0) return null
-  if (GENERATED.some((re) => re.test(file.path))) return 'generated'
+  if (isGenerated(file.path)) return 'generated'
   return changedLineCount(file) > LARGE_DIFF_LINES ? 'large' : null
 }

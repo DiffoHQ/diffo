@@ -179,6 +179,7 @@ teaches it, so all of them say the same thing:
 | **Not in it** | A reading order or a file list. [Layers](#layers) and the Files tab own those; a change that reads better in order gets `diffo layers --suggest`, not a numbered guide |
 | **How much** | About a hundred words of prose plus the diagram, one screen |
 | **The legend** | In the diagram, new code is tagged `:::new` and changed code `:::changed`, with two `classDef` lines `diffo help guide` prints verbatim; a plain node is anything existing the change now leans on. A reviewer sees the seam where new meets old by color, in the same visual language on every review |
+| **The changeset map** | A ```` ```changeset-map ```` fence draws Diffo's live map of where the change lands: the files as boxes in their folders, sized by how much changed. It is a picture for one line, cheaper than an artifact, so the agent puts one in the guide when where the change lands is part of the story, optionally with one line, `color: steps`, `review` or `change`. It never draws a file map of its own |
 | **The line it must not cross** | Orient reading, never pre-review: no verdicts, nothing is "fine" |
 | **When it goes stale** | The agent replies to its own guide thread with a short update, rather than posting a second guide |
 

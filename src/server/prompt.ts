@@ -621,6 +621,8 @@ export const GUIDE = {
   /** The diagram convention: two tags, and a plain node means anything existing. */
   legend:
     'in the picture, new code is green, var(--diffo-new), and changed code amber, var(--diffo-changed); anything unmarked is existing code the change now leans on — and for data or a screen, green is what the change adds, amber what it changes, var(--del) what it removes, unmarked what stays (in a ```mermaid diagram, `:::new` and `:::changed`, declared by the two classDef lines below)',
+  /** The map Diffo draws on request: the agent places it, never draws it. */
+  map: "A ```changeset-map fence draws Diffo's live map of the change: the files as boxes in their folders, sized by how much changed, with Open for the large view. It is a picture for one line, not an artifact: put one in your guide when where the change lands is part of the story — a change spread across folders, or most of its weight somewhere a reader would not expect — and none when the file list already says it. The fence can be empty, or hold one line: `color: steps` once you posted layers, `review` or `change`. It is the files as they stand, never stale, so never draw a file map of your own",
   /** Staleness: the guide is a thread, so updates land under it. */
   update: 'reply to your own guide thread with a short update',
 } as const

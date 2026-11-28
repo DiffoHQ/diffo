@@ -13853,3 +13853,627 @@ button.agents-row-open {
     height: calc(100% - env(safe-area-inset-top, 0px) - 24px);
   }
 }
+
+/* ---------- the changeset map ----------
+   The whole change as one picture: a treemap of the files, nested in their
+   folders, sized by how much changed. A card in a comment, where an agent
+   wrote a ```changeset-map fence, and large in a dialog. Every color is
+   derived from the theme's own tokens, except the step hues, which have
+   nothing to derive from. */
+
+:root {
+  --map-h1: #3d4ccf;
+  --map-h2: #1f7f86;
+  --map-h3: #a8650f;
+  --map-h4: #b4406f;
+  --map-h5: #3d8a5c;
+  --map-h6: #7a4cc0;
+  --map-h7: #2f6fb0;
+  --map-h8: #b05232;
+  --map-tint: 30%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --map-h1: #96a2ff;
+    --map-h2: #58c2c8;
+    --map-h3: #e0b050;
+    --map-h4: #ec7aa8;
+    --map-h5: #5cb87e;
+    --map-h6: #b591ec;
+    --map-h7: #74afec;
+    --map-h8: #ea8b66;
+    --map-tint: 30%;
+  }
+}
+
+:root[data-theme="dark"] {
+  --map-h1: #96a2ff;
+  --map-h2: #58c2c8;
+  --map-h3: #e0b050;
+  --map-h4: #ec7aa8;
+  --map-h5: #5cb87e;
+  --map-h6: #b591ec;
+  --map-h7: #74afec;
+  --map-h8: #ea8b66;
+  --map-tint: 30%;
+}
+
+:root[data-theme="light"] {
+  --map-h1: #3d4ccf;
+  --map-h2: #1f7f86;
+  --map-h3: #a8650f;
+  --map-h4: #b4406f;
+  --map-h5: #3d8a5c;
+  --map-h6: #7a4cc0;
+  --map-h7: #2f6fb0;
+  --map-h8: #b05232;
+  --map-tint: 30%;
+}
+
+.cmap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: 0 12px var(--s-4);
+}
+
+.cmap-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+
+.cmap-sum {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--t-12);
+  line-height: 1.45;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.cmap-sum b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-path {
+  font-family: var(--mono);
+  font-size: var(--t-11);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.cmap-canvas {
+  position: relative;
+  width: 100%;
+  flex: none;
+}
+
+.cmap-folder {
+  position: absolute;
+  border-radius: 5px;
+  background: var(--fill);
+  /* A folder is a container you can see: an edge strong enough to read as one,
+   * and its name in a band across the top, so what sits inside what is plain. */
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 20%, transparent);
+  pointer-events: none;
+}
+
+.cmap-folder-odd {
+  background: var(--fill-2);
+}
+
+.cmap-folder-name {
+  position: absolute;
+  inset: 1px 1px auto;
+  height: 17px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 4px 4px 0 0;
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+  border-bottom: 1px solid color-mix(in oklab, var(--ink) 12%, transparent);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 13px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.cmap-folder-path {
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmap-folder-n {
+  flex: none;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-tile {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 3px 5px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 9%, transparent);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    opacity var(--dur) ease,
+    box-shadow var(--dur) ease;
+}
+
+.cmap-tile:hover {
+  box-shadow: inset 0 0 0 1px var(--ink-2);
+  z-index: 1;
+}
+
+.cmap-tile:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 0;
+  z-index: 2;
+}
+
+/* The file the pane is on: the map follows the read. */
+.cmap-tile[aria-current="true"] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+  z-index: 1;
+}
+
+.cmap-name {
+  max-width: 100%;
+  font-family: var(--mono);
+  font-size: var(--t-11);
+  font-weight: 500;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A sliver's name runs down its side instead of across. */
+.cmap-tile-upright {
+  padding: 5px 2px;
+  align-items: center;
+}
+
+.cmap-tile-upright .cmap-name {
+  max-width: none;
+  max-height: 100%;
+  writing-mode: vertical-rl;
+}
+
+.cmap-cnt {
+  display: flex;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-add {
+  color: var(--add);
+}
+
+.cmap-del {
+  color: var(--del);
+}
+
+/* Changed since your last review: the same amber dot the file rows carry. */
+.cmap-since {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--attn);
+}
+
+.cmap-threads {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-threads-you {
+  color: var(--attn);
+  font-weight: 600;
+}
+
+/* Read files step back in every color but Review's, where read is a color. */
+.cmap-read {
+  opacity: 0.45;
+}
+
+.cmap-faded {
+  opacity: 0.18;
+}
+
+/* Tests stay visible without passing for the main change. */
+.cmap-test {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 5px,
+    color-mix(in oklab, var(--ink) 8%, transparent) 5px 6px
+  );
+}
+
+/* Change: all-new through reworked to all-gone. */
+.cmap-tone-added {
+  background-color: color-mix(in oklab, var(--add) var(--map-tint), var(--paper));
+}
+.cmap-tone-grown {
+  background-color: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--add) 55%, var(--attn)) calc(var(--map-tint) - 4%),
+    var(--paper)
+  );
+}
+.cmap-tone-reworked {
+  background-color: color-mix(in oklab, var(--attn) calc(var(--map-tint) - 4%), var(--paper));
+}
+.cmap-tone-shrunk {
+  background-color: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--del) 55%, var(--attn)) calc(var(--map-tint) - 4%),
+    var(--paper)
+  );
+}
+.cmap-tone-removed {
+  background-color: color-mix(in oklab, var(--del) var(--map-tint), var(--paper));
+}
+.cmap-tone-none {
+  background-color: var(--fill);
+}
+
+/* Review: where you are in it. */
+.cmap-rv-unread {
+  background-color: var(--raised);
+}
+.cmap-rv-read {
+  background-color: var(--brand-wash);
+  color: var(--ink-3);
+}
+.cmap-rv-since {
+  background-color: var(--acc-wash);
+}
+.cmap-rv-you {
+  background-color: var(--attn-wash);
+}
+
+/* Steps: the agent's layers, one hue each. */
+.cmap-step-1 {
+  background-color: color-mix(in oklab, var(--map-h1) var(--map-tint), var(--paper));
+}
+.cmap-step-2 {
+  background-color: color-mix(in oklab, var(--map-h2) var(--map-tint), var(--paper));
+}
+.cmap-step-3 {
+  background-color: color-mix(in oklab, var(--map-h3) var(--map-tint), var(--paper));
+}
+.cmap-step-4 {
+  background-color: color-mix(in oklab, var(--map-h4) var(--map-tint), var(--paper));
+}
+.cmap-step-5 {
+  background-color: color-mix(in oklab, var(--map-h5) var(--map-tint), var(--paper));
+}
+.cmap-step-6 {
+  background-color: color-mix(in oklab, var(--map-h6) var(--map-tint), var(--paper));
+}
+.cmap-step-7 {
+  background-color: color-mix(in oklab, var(--map-h7) var(--map-tint), var(--paper));
+}
+.cmap-step-8 {
+  background-color: color-mix(in oklab, var(--map-h8) var(--map-tint), var(--paper));
+}
+.cmap-step-none {
+  background-color: var(--fill);
+}
+
+.cmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  font-size: var(--t-11);
+  color: var(--ink-3);
+}
+
+.cmap-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.cmap-sw {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 14%, transparent);
+}
+
+.cmap-sw.cmap-test {
+  background-color: var(--raised);
+}
+
+.cmap-ramp {
+  display: inline-flex;
+  gap: 1px;
+}
+
+.cmap-ramp i {
+  width: 12px;
+  height: 10px;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 10%, transparent);
+}
+
+.cmap-ramp i:first-child {
+  border-radius: 2px 0 0 2px;
+}
+
+.cmap-ramp i:last-child {
+  border-radius: 0 2px 2px 0;
+}
+
+/* Color and size: word switches, quieter than the map they set. */
+.cmap-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-6);
+}
+
+.cmap-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+  font-size: var(--t-11);
+  color: var(--ink-3);
+}
+
+.cmap-ctl .cmap-seg {
+  margin: 0;
+  gap: var(--s-3);
+}
+
+.cmap-ctl .src-chip {
+  height: 20px;
+  font-size: var(--t-12);
+}
+
+.cmap-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cmap-step {
+  display: grid;
+  grid-template-columns: 10px 16px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-2);
+  padding: 3px 4px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--t-12);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmap-step:hover,
+.cmap-step:focus-visible {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.cmap-step:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+}
+
+.cmap-step-n {
+  font-size: var(--t-11);
+  color: var(--ink-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-step-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cmap-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cmap-folders-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: var(--s-2) 4px var(--s-1);
+  font-size: var(--t-11);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.cmap-totals {
+  display: inline-flex;
+  gap: 5px;
+  font-family: var(--mono);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-frow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 4px;
+  gap: 3px var(--s-3);
+  padding: 4px 4px 5px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmap-frow:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.cmap-frow:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+}
+
+.cmap-frow-path {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--t-11);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmap-frow-pct {
+  font-size: var(--t-11);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fill-2);
+  overflow: hidden;
+}
+
+.cmap-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--ink) 30%, var(--fill-2));
+}
+
+/* How much of the folder you have read, inside its share of the change. */
+.cmap-bar-read {
+  display: block;
+  height: 100%;
+  background: var(--brand);
+}
+
+.cmap-more {
+  padding: 4px;
+  font-size: var(--t-11);
+  color: var(--ink-3);
+}
+
+/* As a card: the artifact card's chrome, so the two read as one kind of thing.
+ * The summary and the picture; the switches, steps and folders wait behind Open. */
+.cmap-card {
+  margin: var(--s-2) 0;
+  border: 1px solid var(--hair);
+  border-radius: var(--r);
+  background: var(--fill);
+  overflow: hidden;
+}
+
+.markdown .cmap-slot {
+  max-width: none;
+  margin: var(--s-2) 0;
+}
+
+.cmap-slot > .cmap-card {
+  margin: 0;
+}
+
+.cmap-card-body {
+  padding: 0 10px 10px;
+}
+
+.cmap.cmap-in-card {
+  padding: 0;
+  gap: var(--s-2);
+}
+
+.cmap .cmap-sum {
+  margin: 0;
+}
+
+/* Large, in its dialog: the same map with room for the names. */
+.cmap-large {
+  padding: 0;
+}
+
+.cmap-large .cmap-sum {
+  font-size: var(--t-13);
+}
+
+.cmap-large .cmap-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 2px var(--s-5);
+}
+
+.cmap-large .cmap-folders-head,
+.cmap-large .cmap-more {
+  grid-column: 1 / -1;
+}
+
+.cmap-modal.modal-wide {
+  width: min(1100px, 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmap-tile {
+    transition: none;
+  }
+}
