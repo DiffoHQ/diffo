@@ -49,7 +49,7 @@ const commitFiles = (raw: string, rev?: string): FileChange[] =>
 const GIT_SLOTS = 4
 let gitBusy = 0
 const gitWaiting: (() => void)[] = []
-async function withGitSlot<T>(work: () => Promise<T>): Promise<T> {
+export async function withGitSlot<T>(work: () => Promise<T>): Promise<T> {
   if (gitBusy >= GIT_SLOTS) await new Promise<void>((resolve) => gitWaiting.push(resolve))
   gitBusy++
   try {

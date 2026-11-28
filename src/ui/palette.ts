@@ -4,7 +4,7 @@
  * the dialog).
  */
 
-export type PaletteGroup = 'Actions' | 'Layers' | 'Files' | 'Threads'
+export type PaletteGroup = 'Actions' | 'Layers' | 'Files' | 'Threads' | 'Repository'
 
 export interface PaletteItem {
   id: string

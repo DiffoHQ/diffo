@@ -60,6 +60,7 @@ import {
   seenByAgent,
   startedByAgent,
   THREAD_INTENTS,
+  type ThreadCapture,
   type ThreadIntent,
   threadsInChangeset,
   undeliveredThreadIds,
@@ -90,6 +91,7 @@ import {
   isListedCommit,
   listCommitMessages,
   listCommits,
+  withGitSlot,
 } from './commits.js'
 import { DiffoDb, type ServerRecord } from './db.js'
 import {
@@ -104,7 +106,11 @@ import {
   getCommitSubject,
   getHeadFileBytes,
   getHeadSha,
+  grepWordAsync,
+  hasHead,
   isAncestor,
+  isSymlinkInRepo,
+  listRepoFilesAsync,
   MissingBaseError,
   resolveBaseRef,
 } from './git.js'
@@ -137,6 +143,7 @@ import {
   buildSubmittedPrompt,
   buildThreadPrompt,
   captureAnchor,
+  captureLines,
   IS_DEV,
   layersSharedError,
   nextStepFor,
@@ -160,8 +167,11 @@ import {
 } from './reviewers.js'
 import { ROLE_DELETED, RoleStore, roleKey } from './roles.js'
 import { ChangesetStore } from './store.js'
+import { buildLookup, parseGrep, SYMBOL_WORD } from './symbols.js'
 import {
   agentNameOf,
+  EXPLORER_FROM,
+  type ExplorerFrom,
   fileMachineIdStore,
   type LayersAskKind,
   reviewKindOf,
@@ -173,6 +183,12 @@ import { watchRepo } from './watcher.js'
  * its real MIME on `/api/file`. `.svg` can carry script, so every `/api/file`
  * response also gets `Content-Security-Policy: sandbox`: a direct navigation
  * renders it scriptless in an opaque origin, while <img> decoding is untouched. */
+/** Largest hovered file read to see what it imports. */
+const MAX_SOURCE_BYTES = 1024 * 1024
+/** Most paths quick open is sent; past this the reviewer types, and the list is
+ * a pick, not an index. */
+const MAX_LISTED_FILES = 100_000
+
 const IMAGE_MIME: Record<string, string> = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
@@ -659,6 +675,34 @@ export function createApp(
     return c.json(ctx.telemetry.status())
   })
 
+  // How the file explorer is used, counted here and reported once, with the
+  // review's finish (`review_finished`): fixed words and counts, nothing else.
+  let explorerUse: { opens: number; from: Set<ExplorerFrom>; definitions: number } = {
+    opens: 0,
+    from: new Set(),
+    definitions: 0,
+  }
+  app.post('/api/telemetry/explorer', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as {
+      from?: unknown
+      definition?: unknown
+    } | null
+    if (body?.definition === true) {
+      explorerUse.definitions++
+      return c.json({ ok: true })
+    }
+    const from = body?.from
+    if (typeof from !== 'string' || !(EXPLORER_FROM as readonly string[]).includes(from)) {
+      return c.json(
+        { error: 'need {from} as one of the explorer’s ways in, or {definition: true}' },
+        400,
+      )
+    }
+    explorerUse.opens++
+    explorerUse.from.add(from as ExplorerFrom)
+    return c.json({ ok: true })
+  })
+
   app.post('/api/telemetry/opened', async (c) => {
     const body = await c.req.json().catch(() => null)
     const armed =
@@ -862,6 +906,32 @@ export function createApp(
     if (audience && anchor.kind === 'commit') {
       return c.json({ error: 'a comment on a commit is for the agent' }, 400)
     }
+    // GitHub takes review comments on the diff alone: code outside the change
+    // is a conversation with the agent. Its lines are frozen from the file as
+    // it is now, so the thread keeps saying what it was about.
+    let lineCapture: ThreadCapture | null = null
+    if (anchor.kind === 'line') {
+      if (audience) {
+        return c.json({ error: 'a comment on code outside the change is for the agent' }, 400)
+      }
+      // Only a file the explorer can show: tracked or untracked, never ignored
+      // (`.env`), never inside `.git`, never a symlink, never binary — the
+      // lines are frozen into the review and handed to the agent.
+      const listed = await listRepoFilesAsync(ctx.root, null)
+      if (!listed.includes(anchor.path) || isSymlinkInRepo(ctx.root, anchor.path)) {
+        return c.json({ error: 'not a file of the repository' }, 400)
+      }
+      const bytes = getHeadFileBytes(ctx.root, anchor.path)
+      if (!bytes || bytes.length === 0 || bytes.includes(0)) {
+        return c.json({ error: 'not a text file with lines to comment on' }, 400)
+      }
+      lineCapture = captureLines(bytes.toString('utf-8'), anchor)
+      if (!lineCapture) return c.json({ error: 'no such line in that file' }, 400)
+      // A range past the end stops at the last line.
+      const last = anchor.line + lineCapture.anchored!.end - lineCapture.anchored!.start
+      if (last > anchor.line) anchor.endLine = last
+      else delete anchor.endLine
+    }
     // GitHub has no layers: a comment on one is for the agent, unless it is the
     // agent's suggestion taken from a layer thread — then it moves to the code.
     if (audience && anchor.kind === 'layer') {
@@ -919,11 +989,13 @@ export function createApp(
             // says whose, so nothing later reads it as the full diff's.
             { ...anchor, commit: body.commit as string }
         : anchor
-    let capture = commitMessage
-      ? { codeContext: null, anchoredCommit: commitMessage }
-      : store
-        ? captureAnchor(store.get(), placed, review.get().layers)
-        : null
+    let capture = lineCapture
+      ? lineCapture
+      : commitMessage
+        ? { codeContext: null, anchoredCommit: commitMessage }
+        : store
+          ? captureAnchor(store.get(), placed, review.get().layers)
+          : null
     if (store && !capture && commitFiles) {
       capture = captureAnchor({ ...store.get(), files: commitFiles }, anchor)
     }
@@ -1781,6 +1853,8 @@ export function createApp(
       queue.enqueueFinish(coverage)
     }
     review.clearWithheld(batch.map((t) => t.id))
+    const explored = explorerUse
+    explorerUse = { opens: 0, from: new Set(), definitions: 0 }
     ctx.telemetry?.reviewFinished({
       kind: reviewKind(),
       threads: batch.length,
@@ -1790,6 +1864,10 @@ export function createApp(
       ...(coverage.shareLayers ? { shareLayers: true } : {}),
       reviewerAgents: review.get().reviewers?.length ?? 0,
       reviewerThreads: review.get().threads.filter((t) => openedByReviewerAgent(t) !== null).length,
+      explorer: explored.opens,
+      explorerFrom: [...explored.from],
+      definitions: explored.definitions,
+      outsideComments: batch.filter((t) => t.anchor.kind === 'line').length,
     })
     ctx.uiSettings?.set('finishes', String(finishCount() + 1))
     return c.json({
@@ -2931,6 +3009,76 @@ export function createApp(
       'Content-Security-Policy': 'sandbox',
       'X-Content-Type-Options': 'nosniff',
     })
+  })
+
+  // The tree a whole-repo read looks at: one listed commit's (`?rev=`, head side
+  // only), the base, or — null — the working tree; else why it is refused.
+  const treeFor = async (
+    side: string | undefined,
+    rev: string | undefined,
+  ): Promise<{ ref: string | null; empty?: true } | { error: string; status: 400 | 404 }> => {
+    if (side !== 'base' && side !== 'head') return { error: 'need ?side=base|head', status: 400 }
+    if (rev !== undefined) {
+      if (side !== 'head') return { error: '?rev= reads the head side only', status: 400 }
+      if (!(await isListedCommit(ctx.root, ctx.spec, rev))) {
+        return { error: 'no such commit in this changeset', status: 404 }
+      }
+      return { ref: rev }
+    }
+    if (side === 'head') return { ref: null }
+    // A repo with no commit yet has no base tree: nothing there, not an error.
+    if (!hasHead(ctx.root)) return { ref: null, empty: true }
+    try {
+      return { ref: resolveBaseRef(ctx.root, ctx.spec) }
+    } catch (err) {
+      if (err instanceof MissingBaseError) return { error: err.message, status: 400 }
+      throw err
+    }
+  }
+
+  // Where a name is defined and used across the whole repository, not just the
+  // changeset — the symbol card's "Definition" and "Whole repo". `?from=` and
+  // `?line=` are where the name was read: what that file imports, and what it
+  // defines above that line, decide which definitions it can mean. The word must
+  // be a plain identifier; nothing else reaches git.
+  app.get('/api/symbol', async (c) => {
+    const word = c.req.query('word') ?? ''
+    if (!SYMBOL_WORD.test(word)) return c.json({ error: 'need ?word= as an identifier' }, 400)
+    const tree = await treeFor(c.req.query('side'), c.req.query('rev'))
+    if ('error' in tree) return c.json({ error: tree.error }, tree.status)
+    if (tree.empty) return c.json({ word, definitions: [], usages: [], total: 0 })
+    const from = c.req.query('from') || null
+    const lineQuery = Number(c.req.query('line'))
+    const line = Number.isInteger(lineQuery) && lineQuery > 0 ? lineQuery : null
+    // A few searches at a time, each stopped when the asker leaves.
+    const signal = c.req.raw.signal
+    const [grep, source] = await Promise.all([
+      withGitSlot(() => grepWordAsync(ctx.root, word, tree.ref, signal)).catch((err: Error) =>
+        signal.aborted ? null : Promise.reject(err),
+      ),
+      from
+        ? Promise.resolve(
+            tree.ref === null
+              ? getHeadFileBytes(ctx.root, from)
+              : getBaseFileBytes(ctx.root, tree.ref, from),
+          )
+        : Promise.resolve(null),
+    ])
+    // The asker left (the card moved on): nobody reads an answer.
+    if (!grep) return new Response(null, { status: 499 })
+    const text = source && source.length <= MAX_SOURCE_BYTES ? source.toString('utf-8') : null
+    return c.json(
+      buildLookup(word, parseGrep(grep.rows, tree.ref), from, text, line, grep.truncated),
+    )
+  })
+
+  // Every file in the repository on one side, for quick open.
+  app.get('/api/files', async (c) => {
+    const tree = await treeFor(c.req.query('side'), c.req.query('rev'))
+    if ('error' in tree) return c.json({ error: tree.error }, tree.status)
+    if (tree.empty) return c.json({ files: [], total: 0 })
+    const files = await listRepoFilesAsync(ctx.root, tree.ref)
+    return c.json({ files: files.slice(0, MAX_LISTED_FILES), total: files.length })
   })
 
   app.get('/api/events', (c) =>

@@ -104,6 +104,32 @@ export function captureAnchor(
   return { codeContext, anchored: { start, end, text } }
 }
 
+/** Lines of context kept around a comment on code outside the change. */
+const LINE_CONTEXT = 3
+
+/**
+ * What a comment on code outside the change freezes: the commented lines and a
+ * few around them, from the file as it is now. Shaped like a hunk's snapshot —
+ * every row a ` ` context row — so everything that reads one reads this.
+ * Null when the line is past the end of the file.
+ */
+export function captureLines(
+  source: string,
+  anchor: Extract<Anchor, { kind: 'line' }>,
+): ThreadCapture | null {
+  const lf = source.replace(/\r\n?/g, '\n')
+  const all = lf.endsWith('\n') ? lf.slice(0, -1).split('\n') : lf.split('\n')
+  const last = Math.min(anchor.endLine ?? anchor.line, all.length)
+  if (anchor.line > all.length) return null
+  const from = Math.max(1, anchor.line - LINE_CONTEXT)
+  const to = Math.min(all.length, last + LINE_CONTEXT)
+  const rows = all.slice(from - 1, to).map((l) => ` ${l}`)
+  const start = anchor.line - from
+  const end = last - from
+  const text = rows.slice(start, Math.min(end + 1, start + ANCHORED_TEXT_CAP)).join('\n')
+  return { codeContext: rows.join('\n'), anchored: { start, end, text } }
+}
+
 /** Scoped, because the bare `diffo` name on npm belongs to an unrelated package.
  * The bin it exposes is still `diffo`, so only the install specifier is scoped. */
 export const PACKAGE_NAME = '@diffohq/diffo'
@@ -1327,6 +1353,11 @@ function anchorNote(thread: ReviewThread): string[] {
       'This commit is no longer on the branch under that message: it was reworded, squashed or dropped after the comment was written.',
     ]
   }
+  if (thread.anchor.kind === 'line') {
+    return [
+      'This comments on code the change does not touch — read in the file explorer, outside the diff. Read the current file around these lines; the comment is usually about how the change should use, reuse or fix that code.',
+    ]
+  }
   if (thread.anchor.kind !== 'hunk') return []
   if (thread.anchor.side === 'old') {
     return [
@@ -1403,8 +1434,10 @@ function snapshotBlock(thread: ReviewThread): string[] {
     ]
   }
   const lines = codeContext.split('\n')
+  // Code outside the change never changed: it is code, not a change.
+  const what = thread.anchor.kind === 'line' ? 'code' : 'change'
   const where =
-    thread.anchor.kind === 'hunk' || thread.anchor.kind === 'file'
+    thread.anchor.kind === 'hunk' || thread.anchor.kind === 'file' || thread.anchor.kind === 'line'
       ? `\`${thread.anchor.path}\``
       : 'the file'
   // Already delivered once: the agent saw this snapshot, so re-shipping it only
@@ -1415,7 +1448,7 @@ function snapshotBlock(thread: ReviewThread): string[] {
   }
   if (!anchored) {
     return [
-      'The commented change:',
+      `The commented ${what}:`,
       '```diff',
       ...lines.slice(0, SNAPSHOT_LINE_CAP),
       '```',
@@ -1432,7 +1465,7 @@ function snapshotBlock(thread: ReviewThread): string[] {
     .map((line, i) => (from + i >= anchored.start && from + i <= anchored.end ? `>${line}` : line))
   const cut = lines.length - (to - from)
   return [
-    'The commented change (`>` marks the commented lines):',
+    `The commented ${what} (\`>\` marks the commented lines):`,
     '```diff',
     ...shown,
     '```',

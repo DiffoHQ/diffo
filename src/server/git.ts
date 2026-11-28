@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import {
   closeSync,
   createReadStream,
@@ -697,6 +697,17 @@ export function getHeadFileBytes(root: string, relPath: string): Buffer | null {
   }
 }
 
+/** Whether the path's last part is a symlink in the working tree — its target
+ * may be anywhere, so it is never read as the repo's own text. */
+export function isSymlinkInRepo(root: string, relPath: string): boolean {
+  if (!isSafeRepoPath(root, relPath)) return true
+  try {
+    return lstatSync(resolve(root, relPath)).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
 export function getBaseFileBytes(root: string, ref: string, relPath: string): Buffer | null {
   if (!isSafeRepoPath(root, relPath)) return null
   try {
@@ -902,4 +913,129 @@ export function isWorktreeClean(path: string): boolean | null {
 
 export function resetHard(path: string, ref: string): void {
   git(path, ['reset', '--hard', '--quiet', ref])
+}
+
+// ---------- the whole repository: search and listing ----------
+
+/** Most matches `grepWordAsync` reads from one file. A name used hundreds of
+ * times in one file is not a name the reviewer is hunting for. */
+const GREP_PER_FILE = 200
+/** Most rows one search reads before git is stopped: a name used everywhere
+ * (`id`, `value`) is answered with a sample, not with every line in the repo. */
+export const GREP_MAX_ROWS = 5000
+/** Longest row kept: a committed minified bundle is one line megabytes long,
+ * and nothing past a few hundred characters is ever shown. */
+const GREP_ROW_CHARS = 1200
+
+export interface GrepRows {
+  /** Raw `git grep -n -z --column` rows, each cut to `GREP_ROW_CHARS`. */
+  rows: string[]
+  /** Stopped at `GREP_MAX_ROWS`: there are more. */
+  truncated: boolean
+}
+
+/**
+ * Every line in the repo that mentions `word` as a whole word — the working tree
+ * (tracked and untracked, honouring .gitignore) when `ref` is null, else that
+ * tree. `word` must already be a plain identifier; it is passed fixed-string.
+ *
+ * Streamed, never buffered: rows are cut as they arrive and git is stopped at
+ * `GREP_MAX_ROWS`, so a common name in a big repo, or a repo with minified
+ * bundles, costs a bounded amount of memory and time. `signal` stops it when the
+ * asker has gone (the hover card moved on).
+ */
+export function grepWordAsync(
+  root: string,
+  word: string,
+  ref: string | null,
+  signal?: AbortSignal,
+): Promise<GrepRows> {
+  const args = [
+    'grep',
+    '-n',
+    '-z',
+    '--column',
+    '-I',
+    '-w',
+    '-F',
+    `--max-count=${GREP_PER_FILE}`,
+    ...(ref ? [] : ['--untracked']),
+    '-e',
+    word,
+    ...(ref ? [ref] : []),
+    '--',
+  ]
+  return new Promise((resolvePromise, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('aborted'))
+      return
+    }
+    const child = spawn('git', args, { cwd: root, windowsHide: true })
+    const rows: string[] = []
+    let partial = ''
+    /** The current row has outgrown `GREP_ROW_CHARS`: drop the rest of it. */
+    let skipping = false
+    let truncated = false
+    let stderr = ''
+    let settled = false
+    const finish = (err?: Error) => {
+      if (settled) return
+      settled = true
+      signal?.removeEventListener('abort', onAbort)
+      if (err) reject(err)
+      else resolvePromise({ rows, truncated })
+    }
+    const onAbort = () => {
+      child.kill()
+      finish(new Error('aborted'))
+    }
+    signal?.addEventListener('abort', onAbort)
+    child.stdout.setEncoding('utf-8')
+    child.stdout.on('data', (chunk: string) => {
+      if (settled) return
+      let from = 0
+      for (;;) {
+        const nl = chunk.indexOf('\n', from)
+        const piece = nl === -1 ? chunk.slice(from) : chunk.slice(from, nl)
+        if (!skipping) {
+          partial += piece
+          if (partial.length > GREP_ROW_CHARS) {
+            partial = partial.slice(0, GREP_ROW_CHARS)
+            skipping = true
+          }
+        }
+        if (nl === -1) break
+        if (partial !== '') rows.push(partial)
+        partial = ''
+        skipping = false
+        from = nl + 1
+        if (rows.length >= GREP_MAX_ROWS) {
+          truncated = true
+          child.kill()
+          finish()
+          return
+        }
+      }
+    })
+    child.stderr.setEncoding('utf-8')
+    child.stderr.on('data', (chunk: string) => {
+      if (stderr.length < 4000) stderr += chunk
+    })
+    child.on('error', (err) => finish(err))
+    child.on('close', (code) => {
+      if (partial !== '' && rows.length < GREP_MAX_ROWS) rows.push(partial)
+      // Exit 1 is "no match", not a failure.
+      if (code === 0 || code === 1 || truncated) finish()
+      else finish(new Error(`git grep failed (${code}): ${stderr.trim().slice(0, 500)}`))
+    })
+  })
+}
+
+/** Every file path in the repo: the working tree's tracked and untracked files
+ * when `ref` is null, else that tree's. */
+export async function listRepoFilesAsync(root: string, ref: string | null): Promise<string[]> {
+  const out = ref
+    ? await gitAsync(root, ['ls-tree', '-r', '-z', '--name-only', ref])
+    : await gitAsync(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
+  return [...new Set(out.split('\0').filter(Boolean))]
 }
