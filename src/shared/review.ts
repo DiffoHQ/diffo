@@ -23,6 +23,13 @@ export type Anchor =
       commit?: string
     }
   | { kind: 'file'; path: string }
+  /** A line of the repository *outside* the change — read in the file explorer,
+   * on a file the change does not touch or a line its hunks do not show. Always
+   * the working tree (head side); `endLine` widens it to a range. The line's
+   * text is frozen in the capture, which is how the thread still says what it
+   * was about once the file moves. Agent-only: GitHub takes review comments on
+   * the diff alone. */
+  | { kind: 'line'; path: string; line: number; endLine?: number }
   | { kind: 'changeset' }
   /** One step of the agent's outline. `layerId` is the server-minted id, which
    * a re-post keeps for a matching title, so the thread follows its layer by
@@ -924,6 +931,9 @@ export function threadsInChangeset(
     // flags one a reword or a drop took away (`reconcileCommits`).
     if (anchor.kind === 'commit') return files.length > 0 && !thread.codeChanged
     if (anchor.kind === 'file') return paths.has(anchor.path)
+    // Code outside the change was never in the diff: it lives as long as the
+    // review does, like a note on the whole changeset.
+    if (anchor.kind === 'line') return files.length > 0
     if (anchor.kind === 'layer') return layerIds.has(anchor.layerId)
     return hunkIds.has(anchor.hunkId) || paths.has(anchor.path)
   }
@@ -945,8 +955,8 @@ export function commitMessageLines(message: AnchoredCommit): string[] {
   return message.body ? [message.subject, '', ...message.body.split('\n')] : [message.subject]
 }
 
-/** The line part of a hunk anchor's label: `12`, or `12-20` for a range. */
-export function anchorSpan(anchor: Extract<Anchor, { kind: 'hunk' }>): string {
+/** The line part of a line anchor's label: `12`, or `12-20` for a range. */
+export function anchorSpan(anchor: { line: number; endLine?: number }): string {
   return anchor.endLine === undefined ? `${anchor.line}` : `${anchor.line}-${anchor.endLine}`
 }
 
@@ -955,5 +965,6 @@ export function describeAnchor(anchor: Anchor): string {
   if (anchor.kind === 'file') return anchor.path
   if (anchor.kind === 'layer') return `layer "${anchor.title}"`
   if (anchor.kind === 'commit') return `commit ${shortSha(anchor.sha)} "${anchor.subject}"`
+  if (anchor.kind === 'line') return `${anchor.path}:${anchorSpan(anchor)} (outside the change)`
   return `${anchor.path}:${anchorSpan(anchor)} (${anchor.side} side)`
 }

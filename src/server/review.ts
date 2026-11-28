@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
+import { posix, resolve } from 'node:path'
 import { withoutArtifacts } from '../shared/artifacts.js'
 import { type LayerInput, parseLayersInput, parseSuggestReason } from '../shared/layers.js'
 import { type LayersPresetUse, parseLayersNote, parsePresetUse } from '../shared/presets.js'
@@ -1408,6 +1408,23 @@ export function parseAnchor(value: unknown): Anchor | null {
   }
   if (anchor.kind === 'file') {
     return typeof anchor.path === 'string' ? { kind: 'file', path: anchor.path } : null
+  }
+  if (anchor.kind === 'line') {
+    const path = typeof anchor.path === 'string' ? anchor.path : ''
+    // A repo-relative path, as the explorer names it: never one that climbs
+    // out, starts at the root, or is spelled two ways (`./a`, `a//b`).
+    if (path === '' || path.startsWith('/') || path.split('/').includes('..')) return null
+    if (posix.normalize(path) !== path || path.startsWith('./')) return null
+    if (typeof anchor.line !== 'number' || !Number.isInteger(anchor.line) || anchor.line < 1) {
+      return null
+    }
+    const endLine =
+      typeof anchor.endLine === 'number' &&
+      Number.isInteger(anchor.endLine) &&
+      anchor.endLine > anchor.line
+        ? anchor.endLine
+        : undefined
+    return { kind: 'line', path, line: anchor.line, ...(endLine !== undefined ? { endLine } : {}) }
   }
   return anchor.kind === 'changeset' ? { kind: 'changeset' } : null
 }

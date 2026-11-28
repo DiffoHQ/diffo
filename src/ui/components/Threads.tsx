@@ -168,7 +168,18 @@ function PendingReply({
   )
 }
 
-function ThreadContext({ code, defaultOpen = false }: { code: string; defaultOpen?: boolean }) {
+function ThreadContext({
+  code,
+  defaultOpen = false,
+  label = 'the commented change',
+  mark,
+}: {
+  code: string
+  defaultOpen?: boolean
+  label?: string
+  /** Rows to light as the commented ones (0-based, inclusive). */
+  mark?: { start: number; end: number }
+}) {
   // Open from the start where the thread is read away from its code — the
   // phone's sheet covers the diff, so the lines must come along, shown.
   const [open, setOpen] = useState(defaultOpen)
@@ -184,7 +195,7 @@ function ThreadContext({ code, defaultOpen = false }: { code: string; defaultOpe
         <span className={`chevron${open ? '' : ' chevron-shut'}`}>
           <Icon name="chev" size="sm" />
         </span>
-        the commented change
+        {label}
         <span className="thread-context-n">
           {lines.length} {lines.length === 1 ? 'line' : 'lines'}
         </span>
@@ -195,7 +206,9 @@ function ThreadContext({ code, defaultOpen = false }: { code: string; defaultOpe
             <span
               // biome-ignore lint/suspicious/noArrayIndexKey: snapshot lines never reorder — the index is the identity
               key={`${i}-${l}`}
-              className={`ctx-line${l.startsWith('+') ? ' ctx-add' : l.startsWith('-') ? ' ctx-del' : ''}`}
+              className={`ctx-line${l.startsWith('+') ? ' ctx-add' : l.startsWith('-') ? ' ctx-del' : ''}${
+                mark && i >= mark.start && i <= mark.end ? ' ctx-mark' : ''
+              }`}
             >
               {l === '' ? '\n' : l}
             </span>
@@ -422,9 +435,13 @@ export function ThreadCard({
   gone = false,
   links,
   asides,
+  inExplorer = false,
 }: {
   thread: ReviewThread
   actions: ReviewActions
+  /** Drawn inside the file explorer, under the very lines it is about: the
+   * frozen snapshot would only repeat them. */
+  inExplorer?: boolean
   showContext?: boolean
   agentConnected?: boolean
   working?: boolean
@@ -1008,18 +1025,35 @@ export function ThreadCard({
             {publicThread ? 'PR comment' : 'Private'}
           </span>
         )}
-        <span
-          className={`thread-where${gone ? ' thread-where-gone' : ''}`}
-          title={
-            gone
-              ? gh?.outdated
-                ? 'outdated on GitHub: the line left the diff'
-                : 'this file is no longer in the changeset'
-              : undefined
-          }
-        >
-          {anchorLabel(thread, gone)}
-        </span>
+        {thread.anchor.kind === 'line' && links ? (
+          <button
+            type="button"
+            className="thread-where thread-where-link"
+            title={`${thread.anchor.path} — open it in the file explorer`}
+            onClick={() => {
+              const a = thread.anchor as Extract<typeof thread.anchor, { kind: 'line' }>
+              links.onJump(a.path, a.line)
+            }}
+          >
+            {anchorLabel(thread, gone)}
+          </button>
+        ) : (
+          <span
+            className={`thread-where${gone ? ' thread-where-gone' : ''}`}
+            title={
+              gone
+                ? gh?.outdated
+                  ? 'outdated on GitHub: the line left the diff'
+                  : 'this file is no longer in the changeset'
+                : undefined
+            }
+          >
+            {anchorLabel(thread, gone)}
+          </span>
+        )}
+        {thread.anchor.kind === 'line' && (
+          <span className="thread-outside">outside the change</span>
+        )}
         {shut && thread.messages.length > 1 && (
           <span className="thread-where-n">{thread.messages.length} messages</span>
         )}
@@ -1032,9 +1066,15 @@ export function ThreadCard({
         </button>
       ) : (
         <>
-          {(showContext || (phone && full)) && thread.codeContext && (
-            <ThreadContext code={thread.codeContext} defaultOpen={phone && full} />
-          )}
+          {(showContext || (phone && full) || (thread.anchor.kind === 'line' && !inExplorer)) &&
+            thread.codeContext && (
+              <ThreadContext
+                code={thread.codeContext}
+                defaultOpen={(phone && full) || thread.anchor.kind === 'line'}
+                label={thread.anchor.kind === 'line' ? 'the commented code' : undefined}
+                mark={thread.anchor.kind === 'line' ? thread.anchored : undefined}
+              />
+            )}
           {showManualHint && (
             <div className="thread-hint">
               waiting on your agent: paste the copied prompt into it; replies land here live
@@ -1468,6 +1508,10 @@ function anchorLabel(thread: ReviewThread, gone = false): string {
   if (anchor.kind === 'commit') {
     return gone ? `Commit ${shortSha(anchor.sha)} “${anchor.subject}”` : `${word} on this commit`
   }
+  if (anchor.kind === 'line') {
+    const name = anchor.path.slice(anchor.path.lastIndexOf('/') + 1)
+    return `${word} on ${name}:${anchorSpan(anchor)}`
+  }
   if (gone) return anchor.kind === 'hunk' ? `${anchor.path}:${anchorSpan(anchor)}` : anchor.path
   if (anchor.kind === 'hunk') {
     return `${word} on ${anchor.endLine === undefined ? 'line' : 'lines'} ${anchorSpan(anchor)}`
@@ -1484,9 +1528,11 @@ export function ThreadList({
   queuedOn,
   gone = false,
   links,
+  inExplorer = false,
 }: {
   threads: ReviewThread[]
   actions: ReviewActions
+  inExplorer?: boolean
   showContext?: boolean
   agentConnected?: boolean
   workingOn?: ReadonlySet<string>
@@ -1518,6 +1564,7 @@ export function ThreadList({
       gone={gone}
       links={links}
       asides={asides}
+      inExplorer={inExplorer}
     />
   )
   return (

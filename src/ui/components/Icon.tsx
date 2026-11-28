@@ -59,7 +59,9 @@ export type IconName =
   | 'trash'
   | 'folder'
   | 'filter'
+  | 'eye'
   | 'eye-off'
+  | 'fn'
   | 'diff-add'
   | 'diff-del'
   | 'diff-mod'
@@ -514,6 +516,33 @@ export function IconSprite() {
           stroke="currentColor"
           strokeWidth="1.4"
           strokeLinejoin="round"
+        />
+      </symbol>
+      <symbol id="i-eye" viewBox="0 0 16 16">
+        <path
+          d="M1.5 8c.6-1.9 3.1-4.9 6.5-4.9s5.9 3 6.5 4.9c-.6 1.9-3.1 4.9-6.5 4.9S2.1 9.9 1.5 8z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+        />
+        <circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      </symbol>
+      <symbol id="i-fn" viewBox="0 0 16 16">
+        <path
+          d="M9.8 2.5c-1.7-.3-2.6.5-2.9 2.1L5.6 11.4c-.3 1.6-1.2 2.4-2.9 2.1M4.5 6.5h5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M10 8.5l3.5 4M13.5 8.5l-3.5 4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
         />
       </symbol>
       <symbol id="i-eye-off" viewBox="0 0 16 16">

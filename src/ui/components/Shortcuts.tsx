@@ -17,6 +17,15 @@ const GROUPS: { name: string; keys: [string, string][] }[] = [
     ],
   },
   {
+    name: 'Explore',
+    keys: [
+      ['⌘-click', 'Go to a name’s definition'],
+      ['⌘⇧E', 'Open / close the file explorer'],
+      ['⌘P', 'Go to any file in the repo'],
+      ['⌥← ⌥→', 'Back / forward in the explorer'],
+    ],
+  },
+  {
     name: 'Read',
     keys: [
       ['v', 'Mark this file reviewed'],

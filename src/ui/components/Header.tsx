@@ -244,6 +244,13 @@ const PRESENCE_TITLE: Record<Presence, string> = {
   working: 'the agent received feedback and is working on it',
 }
 
+/** Working a batch says nothing about whether a send reaches the agent now:
+ * that is whether a poll is attached, a second fact the chip's hover spells out. */
+const WORKING_LISTENING_TITLE =
+  'the agent is working on your feedback and still listening; a new send reaches it within moments, while it works'
+const WORKING_DEAF_TITLE =
+  'the agent is working on your feedback and is not listening meanwhile; a new send queues and reaches it when it polls again'
+
 /** Between polls because the poll ended on its own (the window closed, or the
  * process was killed under its harness), not because anyone left: the chip
  * keeps the agent, and the tooltip says what a send does meanwhile. */
@@ -300,11 +307,29 @@ function chipEyes(
   return 'plus'
 }
 
-function presenceTitle(presence: Presence, reason: PresenceReason | undefined): string {
+export function presenceTitle(
+  presence: Presence,
+  reason: PresenceReason | undefined,
+  listening?: boolean,
+): string {
   if (presence !== 'working') return PRESENCE_TITLE[presence]
   if (reason === 'repolling') return REPOLLING_TITLE
   if (reason === 'arriving') return ARRIVING_TITLE
+  if (reason === 'delivered' || reason === 'stalled') {
+    return listening ? WORKING_LISTENING_TITLE : WORKING_DEAF_TITLE
+  }
   return PRESENCE_TITLE[presence]
+}
+
+/** A batch in the agent's hands with no poll attached: what the reviewer sends
+ * now waits for it to finish. Said on the chip, because it changes what a Send
+ * does; the usual case, working and listening, needs no words. */
+export function sendsWait(
+  presence: Presence,
+  reason: PresenceReason | undefined,
+  listening: boolean | undefined,
+): boolean {
+  return presence === 'working' && (reason === 'delivered' || reason === 'stalled') && !listening
 }
 
 function formatAgo(ms: number): string {
@@ -331,6 +356,7 @@ function PresenceChip({
   presence,
   reason,
   since,
+  listening,
   activity,
   onInvite,
   batch,
@@ -345,6 +371,7 @@ function PresenceChip({
   presence: Presence
   reason?: PresenceReason
   since?: number | null
+  listening?: boolean
   activity?: string | null
   onInvite?: () => void
   batch?: AgentBatch
@@ -420,6 +447,9 @@ function PresenceChip({
           </>
         )}
         {showAgo && <span className="presence-ago"> · {formatAgo(Date.now() - since)}</span>}
+        {sendsWait(presence, reason, listening) && (
+          <span className="presence-ago"> · sends wait</span>
+        )}
       </span>
     </>
   )
@@ -459,7 +489,7 @@ function PresenceChip({
     return (
       <span
         className={`presence presence-${presence}`}
-        title={presenceTitle(presence, reason)}
+        title={presenceTitle(presence, reason, listening)}
         onPointerEnter={hover}
       >
         {body}
@@ -477,7 +507,7 @@ function PresenceChip({
         aria-expanded={monitorOpen}
         onClick={() => onOpenMonitor(!monitorOpen)}
         onPointerEnter={hover}
-        title={`${PRESENCE_TITLE[presence]}. ${batch!.done} of ${total} answered; click to watch the queue`}
+        title={`${presenceTitle(presence, reason, listening)}. ${batch!.done} of ${total} answered; click to watch the queue`}
       >
         {filled > 0 && (
           <span className="presence-fill" style={{ width: `${filled}%` }} aria-hidden="true" />
@@ -589,6 +619,8 @@ export interface HeaderAgent {
   /** Why the state holds — only `repolling` and `arriving` change what the chip says. */
   reason?: PresenceReason
   since?: number | null
+  /** A poll is attached right now: a send reaches the agent even mid-work. */
+  listening?: boolean
   /** What the agent is doing right now — replaces the static working label. */
   activity?: string | null
   onInvite?: () => void
@@ -617,6 +649,8 @@ export interface HeaderReview {
   onFinishReview?: () => void
   /** Opens the command palette (⌘K). */
   onOpenPalette?: () => void
+  /** Opens the file explorer (⌘⇧E). */
+  onOpenExplorer?: () => void
 }
 
 export interface HeaderSettings {
@@ -689,7 +723,13 @@ export function Header({
   /** The one-time GitHub-star ask, said by the critter (or on its own without one). */
   starAsk?: StarAsk
 }) {
-  const { openComments = 0, publicDrafts = 0, onFinishReview, onOpenPalette } = review
+  const {
+    openComments = 0,
+    publicDrafts = 0,
+    onFinishReview,
+    onOpenPalette,
+    onOpenExplorer,
+  } = review
   // The chip's face is the companion's seat; it is empty while the companion is out.
   const seat = useRef<HTMLSpanElement>(null)
   const [companionAway, setCompanionAway] = useState(false)
@@ -732,6 +772,17 @@ export function Header({
               }}
             >
               Jump to…
+            </MenuItem>
+          )}
+          {phone && onOpenExplorer && (
+            <MenuItem
+              icon="folder"
+              onClick={() => {
+                close()
+                onOpenExplorer()
+              }}
+            >
+              File explorer
             </MenuItem>
           )}
           {phone && agent.reviewersPanel && (
@@ -982,6 +1033,7 @@ export function Header({
             presence={agent.presence}
             reason={agent.reason}
             since={agent.since}
+            listening={agent.listening}
             activity={agent.activity}
             onInvite={agent.onInvite}
             batch={agent.batch}
@@ -1071,6 +1123,7 @@ export function Header({
           presence={agent.presence}
           reason={agent.reason}
           since={agent.since}
+          listening={agent.listening}
           activity={agent.activity}
           onInvite={agent.onInvite}
           batch={agent.batch}
@@ -1088,6 +1141,17 @@ export function Header({
         onShow={agent.onShowReviewer}
         suggested={agent.reviewerSuggested}
       />
+      {onOpenExplorer && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          onClick={onOpenExplorer}
+          aria-label="File explorer"
+          data-tip="File explorer (⌘⇧E)"
+        >
+          <Icon name="folder" size="md" />
+        </button>
+      )}
       {onOpenPalette && (
         <button
           type="button"

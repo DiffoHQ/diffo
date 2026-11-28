@@ -14,6 +14,25 @@ The review UI is keyboard-first. Press `?` in the review for this sheet.
 | `/` | Filter files |
 | `⌘K` | Jump to a layer, file, thread or action by typing part of its name |
 
+## Explore
+
+| Key | Action |
+| --- | --- |
+| hover a name | Its definition (with the first lines of its implementation) and where it is used, in this change or the whole repo. `space` opens the definition, `tab` switches between the two lists |
+| `⌘`-click a name | Go straight to its definition. Inside the file explorer a plain click does |
+| `⌘⇧E` | Open / close the file explorer: every file in the repository, read-only |
+| `⌘P` | Go to any file in the repository by typing part of its name or path |
+| `⌥←` / `⌥→` | Back / forward through the definitions and files you jumped to in the explorer |
+
+The file explorer opens on a definition with its whole implementation lit.
+From the diff, a definition the diff already shows opens there instead, where
+you can comment on it in place; inside the explorer every jump stays in the
+explorer. Hover a line in the explorer for a **+** in its gutter
+to comment on code **outside the change**: the thread goes to your agent with
+the lines quoted (never to GitHub, which takes comments on the diff alone) and
+reads with the notes on the whole changeset. A link like
+`#explore=src/util.ts:42` opens the explorer on that line.
+
 ## Read
 
 | Key | Action |

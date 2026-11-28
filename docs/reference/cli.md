@@ -208,7 +208,8 @@ echo "$long_reply" | diffo reply t-3
 ```
 
 Posts one message into a thread, rendered as GitHub-flavored Markdown in the
-reviewer's UI (a ```` ```mermaid ```` fence draws a diagram). Thread ids come
+reviewer's UI (a ```` ```mermaid ```` fence draws a diagram, a
+```` ```changeset-map ```` fence Diffo's live map of the change). Thread ids come
 from poll payloads.
 
 | Option | What it does |

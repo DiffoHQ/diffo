@@ -3448,6 +3448,13 @@ body {
     color 0.13s;
 }
 
+/* On a phone the file header has no room for the word: the folder says it. */
+@media (max-width: 640px) {
+  .file-explore-label {
+    display: none;
+  }
+}
+
 .file-preview-btn:hover {
   border-color: var(--ink-3);
   color: var(--ink);
@@ -7143,14 +7150,57 @@ i.q-now {
   border-radius: 3px;
 }
 
+/* A name you can click through to its definition: in the explorer always, in
+ * the diff with ⌘ held. */
+::highlight(sym-link) {
+  color: var(--acc);
+  text-decoration: underline;
+  text-decoration-color: var(--acc);
+  text-underline-offset: 2px;
+}
+
+.sym-linking .ex-src,
+.sym-linking td[data-side] {
+  cursor: pointer;
+}
+
+/* The commented rows of a snapshot of code outside the change. */
+.ctx-mark {
+  background: color-mix(in srgb, var(--attn) 16%, transparent);
+  box-shadow: inset 2px 0 0 var(--attn);
+}
+
+/* A thread on code outside the change: its place is a link into the explorer. */
+.thread-where-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--acc);
+  font: inherit;
+  cursor: pointer;
+}
+
+.thread-where-link:hover {
+  text-decoration: underline;
+}
+
+.thread-outside {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--ink-3);
+  font-size: var(--t-11);
+}
+
 /* The card borrows the menu's body — paper, hairline, the large lift — and the
  * code's monospace. It appears in place after a beat, like an editor's hover. */
 .sym-card {
   position: fixed;
-  z-index: 30;
-  width: max-content;
-  min-width: 260px;
-  max-width: min(560px, calc(100vw - 16px));
+  /* Above the peek panel too: names inside it hover like names in the diff. */
+  z-index: 46;
+  /* One width whatever it holds, so flipping the scope never reflows it. */
+  width: min(460px, calc(100vw - 16px));
   border: 1px solid var(--hair);
   border-radius: var(--r);
   background: var(--paper);
@@ -7184,8 +7234,13 @@ i.q-now {
 .sym-card-head {
   display: flex;
   align-items: baseline;
-  gap: var(--s-4);
-  padding: 7px 11px;
+  gap: var(--s-3);
+  padding: 10px 12px 8px;
+}
+
+.sym-card-kind {
+  font-size: var(--t-12);
+  color: var(--ink-3);
 }
 
 .sym-card-word {
@@ -7203,7 +7258,7 @@ i.q-now {
 }
 
 .sym-card-side {
-  margin-left: var(--s-2);
+  margin-left: auto;
   padding: 0 5px;
   border-radius: var(--r-pill);
   background: var(--del-row);
@@ -7212,10 +7267,9 @@ i.q-now {
 }
 
 .sym-card-list {
-  max-height: min(360px, 50vh);
+  max-height: min(260px, 34vh);
   overflow-y: auto;
-  border-top: 1px solid var(--hair);
-  padding: 4px;
+  padding: 2px 4px 4px;
 }
 
 /* A file row: chevron, name, dimmed directory, count. Opening it lists the lines. */
@@ -7343,6 +7397,1144 @@ i.q-now {
 
 .sym-card-ellipsis {
   color: var(--ink-3);
+}
+
+/* --- the definition: one quiet block between the name and its usages --- */
+
+.sym-def-wrap {
+  padding: 0 8px;
+}
+
+.sym-def {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: calc(100% - 16px);
+  margin: 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--hair-2);
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--t-12);
+  text-align: left;
+}
+
+.sym-def-wrap > .sym-def {
+  width: 100%;
+  margin: 0;
+}
+
+button.sym-def {
+  cursor: pointer;
+  transition:
+    border-color var(--dur) var(--ease-out),
+    background var(--dur) var(--ease-out);
+}
+
+button.sym-def:hover,
+button.sym-def:focus-visible {
+  border-color: var(--acc-line);
+  background: var(--acc-wash);
+  outline: none;
+}
+
+.sym-def-quiet {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 52px;
+  color: var(--ink-3);
+}
+
+.sym-def-here {
+  min-height: 0;
+}
+
+.sym-def-loc {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.sym-def-loc > svg {
+  flex-shrink: 0;
+  color: var(--acc);
+}
+
+.sym-def-label {
+  color: var(--ink-3);
+}
+
+.sym-def-ln {
+  margin-left: -4px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sym-def-loc .sym-card-dir {
+  min-width: 0;
+}
+
+.sym-def-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding-left: var(--s-3);
+  color: var(--ink-3);
+  font-size: var(--t-11);
+}
+
+button.sym-def:hover .sym-def-act,
+button.sym-def:focus-visible .sym-def-act {
+  color: var(--acc);
+}
+
+.sym-def-code {
+  display: flex;
+  min-width: 0;
+  padding-left: 18px;
+  font-family: var(--mono);
+  font-size: var(--t-12);
+  color: var(--ink);
+}
+
+.sym-def-spin {
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--hair);
+  border-top-color: var(--ink-3);
+  border-radius: 50%;
+  animation: sym-spin 0.8s linear infinite;
+}
+
+@keyframes sym-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- the implementation preview: the definition's first lines --- */
+
+.sym-pv {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin: 4px -10px -8px;
+  padding: 4px 0 6px;
+  border-top: 1px solid var(--hair-2);
+  background: var(--paper);
+  font-family: var(--mono);
+  font-size: var(--t-12);
+  line-height: 1.65;
+}
+
+.sym-pv-line {
+  display: flex;
+  min-width: 0;
+  padding-right: 10px;
+  white-space: pre;
+}
+
+.sym-pv-def {
+  background: color-mix(in srgb, var(--acc) 9%, transparent);
+}
+
+.sym-pv-ln {
+  flex-shrink: 0;
+  width: 3.4ch;
+  margin-right: 12px;
+  color: var(--ink-3);
+  text-align: right;
+  font-size: var(--t-11);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.sym-pv-src {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+
+.sym-pv-more {
+  padding: 4px 10px 0 calc(3.4ch + 12px);
+  color: var(--ink-3);
+  font-family: var(--sans, inherit);
+  font-size: var(--t-11);
+}
+
+button.sym-def:hover .sym-pv-open,
+button.sym-def:focus-visible .sym-pv-open {
+  color: var(--acc);
+  text-decoration: underline;
+}
+
+/* --- In this change | Whole repo --- */
+
+.sym-scope {
+  display: flex;
+  gap: 2px;
+  margin: 10px 12px 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--fill);
+}
+
+.sym-scope-tab {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: var(--t-12);
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out);
+}
+
+.sym-scope-tab:hover {
+  color: var(--ink);
+}
+
+.sym-scope-tab[aria-selected="true"] {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px var(--hair),
+    0 1px 2px rgba(31, 29, 26, 0.06);
+}
+
+.sym-scope-n {
+  font-size: var(--t-11);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sym-card-empty {
+  padding: 10px 14px 12px;
+  color: var(--ink-3);
+  font-size: var(--t-12);
+}
+
+.sym-card-tag {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--acc-wash);
+  color: var(--acc);
+  font-size: var(--t-11);
+  font-weight: 500;
+}
+
+.sym-card-go {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity var(--dur) var(--ease-out);
+}
+
+.sym-card-row:hover .sym-card-go,
+.sym-card-row:focus-visible .sym-card-go {
+  opacity: 1;
+}
+
+.sym-card-cap {
+  padding: 6px 8px 2px;
+  color: var(--ink-3);
+  font-size: var(--t-11);
+}
+
+.sym-card-foot {
+  display: flex;
+  gap: var(--s-5);
+  padding: 7px 12px;
+  border-top: 1px solid var(--hair-2);
+  color: var(--ink-3);
+  font-size: var(--t-11);
+}
+
+.sym-card-foot .kbd {
+  padding: 1px 5px;
+}
+
+/* ---------- the file explorer: any file, read-only, laid out like an IDE ---------- */
+/* Two planes, as in an IDE: the chrome (toolbar, project tree, tab strip,
+ * status bar) on the canvas, the code on the raised white sheet. */
+
+.ex-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 5vh var(--s-6) var(--s-6);
+  background: rgba(0, 0, 0, 0.34);
+  animation: ex-fade 0.12s ease both;
+}
+
+@keyframes ex-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes ex-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.995);
+  }
+}
+
+.ex {
+  --ex-line: 20px;
+  --ex-pad: 14px;
+  --ex-guide: color-mix(in srgb, var(--ink-3) 22%, transparent);
+  --ex-folder: color-mix(in srgb, var(--acc) 45%, var(--ink-3));
+  display: flex;
+  flex-direction: column;
+  width: min(1320px, 100%);
+  height: min(88vh, 1000px);
+  overflow: hidden;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  background: var(--canvas);
+  color: var(--ink);
+  box-shadow: var(--lift-lg);
+  animation: ex-rise 0.16s var(--ease-out) both;
+}
+
+/* --- toolbar --- */
+
+.ex-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 40px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--hair);
+  font-size: var(--t-13);
+  white-space: nowrap;
+}
+
+.ex-toolbar-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: var(--hair);
+}
+
+.ex-title-icon {
+  color: var(--ex-folder);
+}
+
+.ex-title {
+  margin-left: 4px;
+  font-weight: 600;
+}
+
+.ex-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.ex-icon-btn:hover:not(:disabled),
+.ex-icon-btn:focus-visible {
+  background: var(--fill-2);
+  color: var(--ink);
+  outline: none;
+}
+
+.ex-icon-btn:disabled {
+  color: color-mix(in srgb, var(--ink-3) 40%, transparent);
+  cursor: default;
+}
+
+.ex-flip {
+  transform: rotate(180deg);
+}
+
+.ex-spacer {
+  flex: 1;
+}
+
+.ex-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-right: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-12);
+  cursor: pointer;
+}
+
+.ex-jump:hover,
+.ex-jump:focus-visible {
+  border-color: var(--acc-line);
+  color: var(--acc);
+  outline: none;
+}
+
+.ex-body {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+/* --- the project tree --- */
+
+.ex-project {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--hair);
+}
+
+.ex-pane-title {
+  padding: 10px 14px 8px;
+  color: var(--ink);
+  font-size: var(--t-12);
+  font-weight: 600;
+}
+
+.ex-tree-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 6px 12px;
+}
+
+.ex-tree-note {
+  padding: 10px;
+  color: var(--ink-3);
+  font-size: var(--t-12);
+}
+
+.ex-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 24px;
+  padding-right: 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-13);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ex-tree-row:hover,
+.ex-tree-row:focus-visible {
+  background: var(--fill-2);
+  outline: none;
+}
+
+.ex-tree-chev {
+  flex-shrink: 0;
+  width: 10px;
+  color: var(--ink-3);
+  transform: rotate(-90deg);
+  transition: transform var(--dur) var(--ease-out);
+}
+
+.ex-tree-dir[aria-expanded="true"] .ex-tree-chev {
+  transform: none;
+}
+
+.ex-tree-folder {
+  flex-shrink: 0;
+  color: var(--ex-folder);
+}
+
+.ex-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Changed files read blue, as an IDE marks modified files. */
+.ex-tree-changed .ex-tree-name {
+  color: var(--acc);
+}
+
+.ex-tree-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--acc);
+  opacity: 0.7;
+}
+
+.ex-tree-row[aria-current="true"] {
+  background: color-mix(in srgb, var(--acc) 16%, transparent);
+}
+
+/* --- file-type icons --- */
+
+.file-icon {
+  flex-shrink: 0;
+  display: block;
+}
+
+.ex-tree-lit {
+  animation: ex-lit 1.4s var(--ease-out);
+}
+
+@keyframes ex-lit {
+  0%,
+  40% {
+    background: color-mix(in srgb, var(--acc) 28%, transparent);
+  }
+}
+
+/* --- go to file (⌘P) --- */
+
+.ex-search-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: min(360px, 40%);
+  height: 28px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--ink-3);
+  font: inherit;
+  font-size: var(--t-12);
+  cursor: pointer;
+}
+
+.ex-search-btn > span:not(.kbd) {
+  flex: 1;
+  text-align: left;
+}
+
+.ex-search-btn:hover,
+.ex-search-btn:focus-visible {
+  border-color: var(--acc-line);
+  color: var(--ink);
+  outline: none;
+}
+
+.ex {
+  position: relative;
+}
+
+.ex-goto-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 64px;
+  background: rgba(0, 0, 0, 0.12);
+  animation: ex-fade 0.1s ease both;
+}
+
+.ex-goto {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, calc(100% - 32px));
+  max-height: 60%;
+  overflow: hidden;
+  border: 1px solid var(--hair);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--lift-lg);
+  animation: ex-rise 0.12s var(--ease-out) both;
+}
+
+.ex-goto-field {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--hair);
+  color: var(--ink-3);
+}
+
+.ex-goto-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-15);
+}
+
+.ex-goto-input::placeholder {
+  color: var(--ink-3);
+}
+
+.ex-goto-list {
+  overflow-y: auto;
+  padding: 4px 6px 6px;
+}
+
+.ex-goto-group,
+.ex-goto-none {
+  padding: 8px 8px 4px;
+  color: var(--ink-3);
+  font-size: var(--t-11);
+}
+
+.ex-goto-none {
+  font-size: var(--t-12);
+}
+
+.ex-goto-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: var(--t-13);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ex-goto-row[aria-selected="true"] {
+  background: color-mix(in srgb, var(--acc) 14%, transparent);
+}
+
+.ex-goto-name {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.ex-goto-changed .ex-goto-name {
+  color: var(--acc);
+}
+
+.ex-goto-dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-3);
+  font-size: var(--t-12);
+}
+
+.ex-goto-tag {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--acc-wash);
+  color: var(--acc);
+  font-size: var(--t-11);
+}
+
+/* --- the editor --- */
+
+.ex-editor {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--raised);
+}
+
+.ex-tabs {
+  display: flex;
+  flex-shrink: 0;
+  height: 36px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--hair);
+  background: var(--canvas);
+  scrollbar-width: none;
+}
+
+.ex-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.ex-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  max-width: 240px;
+  padding: 0 4px 0 2px;
+  border-right: 1px solid var(--hair-2);
+  color: var(--ink-2);
+}
+
+.ex-tab:hover {
+  background: color-mix(in srgb, var(--raised) 60%, transparent);
+}
+
+.ex-tab-on,
+.ex-tab-on:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.ex-tab-on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--acc);
+}
+
+.ex-tab-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 10px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--t-13);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ex-tab-main > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ex-tab-changed {
+  color: var(--acc);
+}
+
+.ex-tab-side {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--del-row);
+  color: var(--del);
+  font-size: var(--t-11);
+}
+
+.ex-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-3);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.ex-tab:hover .ex-tab-close,
+.ex-tab-on .ex-tab-close,
+.ex-tab-close:focus-visible {
+  opacity: 1;
+}
+
+.ex-tab-close:hover {
+  background: var(--fill-2);
+  color: var(--ink);
+}
+
+.ex-file {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ex-crumbs {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+  height: 28px;
+  padding: 0 var(--ex-pad);
+  overflow: hidden;
+  border-bottom: 1px solid var(--hair-2);
+  color: var(--ink-3);
+  font-size: var(--t-12);
+  white-space: nowrap;
+}
+
+.ex-crumb-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ex-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ex-crumb:hover,
+.ex-crumb:focus-visible {
+  background: var(--fill-2);
+  color: var(--ink);
+  outline: none;
+}
+
+.ex-crumb-folder {
+  color: var(--ex-folder);
+}
+
+.ex-crumb-sep {
+  margin: 0 1px;
+  color: var(--ink-3);
+  opacity: 0.7;
+  transform: rotate(-90deg);
+}
+
+.ex-crumb-file,
+.ex-crumb-symbol {
+  color: var(--ink);
+}
+
+.ex-crumb-symbol > svg:not(.ex-crumb-sep) {
+  color: var(--acc);
+}
+
+.ex-code {
+  /* Positioned, so a row's offsetTop is measured from here — the landing
+   * scroll depends on it. */
+  position: relative;
+  flex: 1;
+  overflow: auto;
+  min-width: 0;
+  background: var(--raised);
+  /* Its visible width, for the conversations drawn inside a wide table. */
+  container-type: inline-size;
+}
+
+.ex-note {
+  padding: 24px;
+  color: var(--ink-3);
+  font-size: var(--t-13);
+}
+
+.ex-image {
+  display: flex;
+  justify-content: center;
+  padding: 24px;
+}
+
+.ex-image img {
+  max-width: 100%;
+}
+
+.ex-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: var(--s-2);
+  padding: 32px;
+  color: var(--ink-3);
+  font-size: var(--t-13);
+  text-align: center;
+}
+
+.ex-empty > svg {
+  color: var(--ex-folder);
+}
+
+.ex-empty p {
+  margin: 0;
+  max-width: 340px;
+}
+
+.ex-empty-tip {
+  font-size: var(--t-12);
+}
+
+.ex-lines {
+  min-width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: var(--t-13);
+  line-height: var(--ex-line);
+}
+
+/* The gutter: numbers right-aligned against a hairline, quiet until they mark
+ * the line you came for. */
+.ex-ln {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 1%;
+  min-width: 56px;
+  padding: 0 12px 0 18px;
+  border-right: 1px solid var(--hair-2);
+  background: var(--raised);
+  color: color-mix(in srgb, var(--ink-3) 75%, transparent);
+  text-align: right;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.ex-src {
+  position: relative;
+  padding: 0 32px 0 var(--ex-pad);
+  white-space: pre;
+  tab-size: 4;
+}
+
+/* Indent guides: a hairline at every indent step the line is indented past. */
+.ex-src::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--ex-pad);
+  width: var(--ex-ind, 0);
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--ex-guide) 0 1px,
+    transparent 1px var(--ex-unit, 4ch)
+  );
+  pointer-events: none;
+}
+
+.ex-row:first-child > td {
+  padding-top: 8px;
+}
+
+.ex-row:last-child > td {
+  padding-bottom: 40px;
+}
+
+/* The implementation: a quiet band with an accent edge, so the eye finds where
+ * it starts and ends without the code losing its colours. */
+.ex-impl > td {
+  background: color-mix(in srgb, var(--acc) 5%, var(--raised));
+}
+
+.ex-impl > .ex-ln {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--acc) 55%, transparent);
+  color: var(--acc);
+}
+
+/* The line you came for: an IDE's caret row. */
+.ex-cur > td {
+  background: color-mix(in srgb, var(--acc) 11%, var(--raised));
+}
+
+.ex-cur > .ex-ln {
+  box-shadow: inset 3px 0 0 var(--acc);
+  color: var(--acc);
+  font-weight: 600;
+}
+
+/* --- comments on code outside the change --- */
+
+/* The gutter's "+": shown on the row under the pointer, as in the diff. */
+.ex-ln {
+  white-space: nowrap;
+}
+
+.ex-add {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  border: none;
+  border-radius: 4px;
+  background: var(--acc);
+  color: var(--acc-fg);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--dur) var(--ease-out);
+}
+
+.ex-row:hover .ex-add,
+.ex-add:focus-visible {
+  opacity: 1;
+}
+
+.ex-sel > td {
+  background: color-mix(in srgb, var(--attn) 14%, var(--raised));
+}
+
+.ex-sel > .ex-ln {
+  box-shadow: inset 3px 0 0 var(--attn);
+}
+
+/* A line some conversation is about keeps a mark in its gutter. */
+.ex-commented > .ex-ln::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  right: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--attn);
+}
+
+.ex-thread-row > td {
+  padding: 0;
+  background: var(--canvas);
+  border-top: 1px solid var(--hair-2);
+  border-bottom: 1px solid var(--hair-2);
+}
+
+.ex-threads {
+  position: sticky;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  width: min(820px, 100cqw);
+  padding: 12px 16px 14px 72px;
+  font-family: var(--sans, inherit);
+  font-size: var(--t-13);
+  line-height: 1.5;
+  white-space: normal;
+}
+
+/* --- status bar --- */
+
+.ex-status {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 14px;
+  height: 26px;
+  padding: 0 12px;
+  border-top: 1px solid var(--hair);
+  background: var(--canvas);
+  color: var(--ink-3);
+  font-size: var(--t-12);
+  white-space: nowrap;
+}
+
+.ex-status-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: var(--t-11);
+}
+
+.ex-status-ro {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ex-tag {
+  flex-shrink: 0;
+  padding: 0 7px;
+  border-radius: 4px;
+  background: var(--fill-2);
+  color: var(--ink-3);
+  font-size: var(--t-11);
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.ex-tag-in-review {
+  background: var(--acc-wash);
+  color: var(--acc);
+}
+
+.ex-tag-before {
+  background: var(--del-row);
+  color: var(--del);
+}
+
+/* A phone: the file is what was asked for; the tree folds away. */
+@media (max-width: 720px) {
+  .ex-scrim {
+    padding: 0;
+  }
+
+  .ex {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+  }
+
+  .ex-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ex-project,
+  .ex-crumbs,
+  .ex-status-path,
+  .ex-title,
+  .ex-title-icon,
+  .ex-toolbar-sep,
+  .ex-search-btn .kbd {
+    display: none;
+  }
+
+  .ex-search-btn {
+    flex: 1;
+    width: auto;
+  }
 }
 
 /* ---------- layers ---------- */
@@ -14261,4 +15453,628 @@ button.agents-row-open {
 /* Where to go, kept on one line: the gear, then the path to the setting. */
 .lo-off-path {
   white-space: nowrap;
+}
+
+/* ---------- the changeset map ----------
+   The whole change as one picture: a treemap of the files, nested in their
+   folders, sized by how much changed. A card in a comment, where an agent
+   wrote a ```changeset-map fence, and large in a dialog. Every color is
+   derived from the theme's own tokens, except the step hues, which have
+   nothing to derive from. */
+
+:root {
+  --map-h1: #3d4ccf;
+  --map-h2: #1f7f86;
+  --map-h3: #a8650f;
+  --map-h4: #b4406f;
+  --map-h5: #3d8a5c;
+  --map-h6: #7a4cc0;
+  --map-h7: #2f6fb0;
+  --map-h8: #b05232;
+  --map-tint: 30%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --map-h1: #96a2ff;
+    --map-h2: #58c2c8;
+    --map-h3: #e0b050;
+    --map-h4: #ec7aa8;
+    --map-h5: #5cb87e;
+    --map-h6: #b591ec;
+    --map-h7: #74afec;
+    --map-h8: #ea8b66;
+    --map-tint: 30%;
+  }
+}
+
+:root[data-theme="dark"] {
+  --map-h1: #96a2ff;
+  --map-h2: #58c2c8;
+  --map-h3: #e0b050;
+  --map-h4: #ec7aa8;
+  --map-h5: #5cb87e;
+  --map-h6: #b591ec;
+  --map-h7: #74afec;
+  --map-h8: #ea8b66;
+  --map-tint: 30%;
+}
+
+:root[data-theme="light"] {
+  --map-h1: #3d4ccf;
+  --map-h2: #1f7f86;
+  --map-h3: #a8650f;
+  --map-h4: #b4406f;
+  --map-h5: #3d8a5c;
+  --map-h6: #7a4cc0;
+  --map-h7: #2f6fb0;
+  --map-h8: #b05232;
+  --map-tint: 30%;
+}
+
+.cmap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: 0 12px var(--s-4);
+}
+
+.cmap-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+}
+
+.cmap-sum {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--t-12);
+  line-height: 1.45;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.cmap-sum b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-path {
+  font-family: var(--mono);
+  font-size: var(--t-11);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.cmap-canvas {
+  position: relative;
+  width: 100%;
+  flex: none;
+}
+
+.cmap-folder {
+  position: absolute;
+  border-radius: 5px;
+  background: var(--fill);
+  /* A folder is a container you can see: an edge strong enough to read as one,
+   * and its name in a band across the top, so what sits inside what is plain. */
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 20%, transparent);
+  pointer-events: none;
+}
+
+.cmap-folder-odd {
+  background: var(--fill-2);
+}
+
+.cmap-folder-name {
+  position: absolute;
+  inset: 1px 1px auto;
+  height: 17px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 4px 4px 0 0;
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+  border-bottom: 1px solid color-mix(in oklab, var(--ink) 12%, transparent);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 13px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.cmap-folder-path {
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmap-folder-n {
+  flex: none;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-tile {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 3px 5px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 9%, transparent);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    opacity var(--dur) ease,
+    box-shadow var(--dur) ease;
+}
+
+.cmap-tile:hover {
+  box-shadow: inset 0 0 0 1px var(--ink-2);
+  z-index: 1;
+}
+
+.cmap-tile:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 0;
+  z-index: 2;
+}
+
+/* The file the pane is on: the map follows the read. */
+.cmap-tile[aria-current="true"] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+  z-index: 1;
+}
+
+.cmap-name {
+  max-width: 100%;
+  font-family: var(--mono);
+  font-size: var(--t-11);
+  font-weight: 500;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A sliver's name runs down its side instead of across. */
+.cmap-tile-upright {
+  padding: 5px 2px;
+  align-items: center;
+}
+
+.cmap-tile-upright .cmap-name {
+  max-width: none;
+  max-height: 100%;
+  writing-mode: vertical-rl;
+}
+
+.cmap-cnt {
+  display: flex;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-add {
+  color: var(--add);
+}
+
+.cmap-del {
+  color: var(--del);
+}
+
+/* Changed since your last review: the same amber dot the file rows carry. */
+.cmap-since {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--attn);
+}
+
+.cmap-threads {
+  position: absolute;
+  right: 4px;
+  bottom: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-threads-you {
+  color: var(--attn);
+  font-weight: 600;
+}
+
+/* Read files step back in every color but Review's, where read is a color. */
+.cmap-read {
+  opacity: 0.45;
+}
+
+.cmap-faded {
+  opacity: 0.18;
+}
+
+/* Tests stay visible without passing for the main change. */
+.cmap-test {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 5px,
+    color-mix(in oklab, var(--ink) 8%, transparent) 5px 6px
+  );
+}
+
+/* Change: all-new through reworked to all-gone. */
+.cmap-tone-added {
+  background-color: color-mix(in oklab, var(--add) var(--map-tint), var(--paper));
+}
+.cmap-tone-grown {
+  background-color: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--add) 55%, var(--attn)) calc(var(--map-tint) - 4%),
+    var(--paper)
+  );
+}
+.cmap-tone-reworked {
+  background-color: color-mix(in oklab, var(--attn) calc(var(--map-tint) - 4%), var(--paper));
+}
+.cmap-tone-shrunk {
+  background-color: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--del) 55%, var(--attn)) calc(var(--map-tint) - 4%),
+    var(--paper)
+  );
+}
+.cmap-tone-removed {
+  background-color: color-mix(in oklab, var(--del) var(--map-tint), var(--paper));
+}
+.cmap-tone-none {
+  background-color: var(--fill);
+}
+
+/* Review: where you are in it. */
+.cmap-rv-unread {
+  background-color: var(--raised);
+}
+.cmap-rv-read {
+  background-color: var(--brand-wash);
+  color: var(--ink-3);
+}
+.cmap-rv-since {
+  background-color: var(--acc-wash);
+}
+.cmap-rv-you {
+  background-color: var(--attn-wash);
+}
+
+/* Steps: the agent's layers, one hue each. */
+.cmap-step-1 {
+  background-color: color-mix(in oklab, var(--map-h1) var(--map-tint), var(--paper));
+}
+.cmap-step-2 {
+  background-color: color-mix(in oklab, var(--map-h2) var(--map-tint), var(--paper));
+}
+.cmap-step-3 {
+  background-color: color-mix(in oklab, var(--map-h3) var(--map-tint), var(--paper));
+}
+.cmap-step-4 {
+  background-color: color-mix(in oklab, var(--map-h4) var(--map-tint), var(--paper));
+}
+.cmap-step-5 {
+  background-color: color-mix(in oklab, var(--map-h5) var(--map-tint), var(--paper));
+}
+.cmap-step-6 {
+  background-color: color-mix(in oklab, var(--map-h6) var(--map-tint), var(--paper));
+}
+.cmap-step-7 {
+  background-color: color-mix(in oklab, var(--map-h7) var(--map-tint), var(--paper));
+}
+.cmap-step-8 {
+  background-color: color-mix(in oklab, var(--map-h8) var(--map-tint), var(--paper));
+}
+.cmap-step-none {
+  background-color: var(--fill);
+}
+
+.cmap-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-4);
+  font-size: var(--t-11);
+  color: var(--ink-3);
+}
+
+.cmap-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.cmap-sw {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 14%, transparent);
+}
+
+.cmap-sw.cmap-test {
+  background-color: var(--raised);
+}
+
+.cmap-ramp {
+  display: inline-flex;
+  gap: 1px;
+}
+
+.cmap-ramp i {
+  width: 12px;
+  height: 10px;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 10%, transparent);
+}
+
+.cmap-ramp i:first-child {
+  border-radius: 2px 0 0 2px;
+}
+
+.cmap-ramp i:last-child {
+  border-radius: 0 2px 2px 0;
+}
+
+/* Color and size: word switches, quieter than the map they set. */
+.cmap-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-6);
+}
+
+.cmap-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+  font-size: var(--t-11);
+  color: var(--ink-3);
+}
+
+.cmap-ctl .cmap-seg {
+  margin: 0;
+  gap: var(--s-3);
+}
+
+.cmap-ctl .src-chip {
+  height: 20px;
+  font-size: var(--t-12);
+}
+
+.cmap-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cmap-step {
+  display: grid;
+  grid-template-columns: 10px 16px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-2);
+  padding: 3px 4px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--t-12);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmap-step:hover,
+.cmap-step:focus-visible {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.cmap-step:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+}
+
+.cmap-step-n {
+  font-size: var(--t-11);
+  color: var(--ink-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-step-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cmap-folders {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cmap-folders-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: var(--s-2) 4px var(--s-1);
+  font-size: var(--t-11);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.cmap-totals {
+  display: inline-flex;
+  gap: 5px;
+  font-family: var(--mono);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-frow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto 4px;
+  gap: 3px var(--s-3);
+  padding: 4px 4px 5px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmap-frow:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.cmap-frow:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+}
+
+.cmap-frow-path {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: var(--t-11);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmap-frow-pct {
+  font-size: var(--t-11);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmap-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fill-2);
+  overflow: hidden;
+}
+
+.cmap-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--ink) 30%, var(--fill-2));
+}
+
+/* How much of the folder you have read, inside its share of the change. */
+.cmap-bar-read {
+  display: block;
+  height: 100%;
+  background: var(--brand);
+}
+
+.cmap-more {
+  padding: 4px;
+  font-size: var(--t-11);
+  color: var(--ink-3);
+}
+
+/* As a card: the artifact card's chrome, so the two read as one kind of thing.
+ * The summary and the picture; the switches, steps and folders wait behind Open. */
+.cmap-card {
+  margin: var(--s-2) 0;
+  border: 1px solid var(--hair);
+  border-radius: var(--r);
+  background: var(--fill);
+  overflow: hidden;
+}
+
+.markdown .cmap-slot {
+  max-width: none;
+  margin: var(--s-2) 0;
+}
+
+.cmap-slot > .cmap-card {
+  margin: 0;
+}
+
+.cmap-card-body {
+  padding: 0 10px 10px;
+}
+
+.cmap.cmap-in-card {
+  padding: 0;
+  gap: var(--s-2);
+}
+
+.cmap .cmap-sum {
+  margin: 0;
+}
+
+/* Large, in its dialog: the same map with room for the names. */
+.cmap-large {
+  padding: 0;
+}
+
+.cmap-large .cmap-sum {
+  font-size: var(--t-13);
+}
+
+.cmap-large .cmap-folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 2px var(--s-5);
+}
+
+.cmap-large .cmap-folders-head,
+.cmap-large .cmap-more {
+  grid-column: 1 / -1;
+}
+
+.cmap-modal.modal-wide {
+  width: min(1100px, 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmap-tile {
+    transition: none;
+  }
 }

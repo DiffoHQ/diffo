@@ -7,8 +7,61 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+### Changed
+
+- **The agent keeps listening while it works.** A poll used to mean two things:
+  *I am listening* and *I am done with the last batch*. So an agent could not
+  listen while it worked, your next comment waited for the whole batch, and a
+  thread it had not answered yet read **no answer** the moment it polled again.
+  A poll now only means listening. The agent starts its next poll before it
+  acts, so a comment you send mid-fix, or a *stop*, reaches it within moments;
+  quick sends in a row arrive as one. Only a reply settles a thread. Agents
+  whose poll holds their turn work as before: they act, reply, then poll, and
+  the chip says **sends wait** meanwhile.
+- **A thread the agent never answered is handed to it again.** Every poll
+  result lists what the agent still owes, and so does the result of each
+  command it runs. After five minutes with no reply and no edits the thread
+  goes out again in full, up to three times; only then does it read **no
+  answer**. A reviewer agent's thread follows the same rule, in place of the
+  two instant retries it had.
+- **Commands tell the agent whether it is already listening**, instead of
+  always ending with *then run poll*. An agent that was listening used to
+  start a second poll, which released the first and woke it for nothing.
+- **Layers the agent was asked for no longer lapse when it polls.** They read
+  as stalled after three minutes, as before, and lapse on their own after six.
+
 ### Added
 
+- **Read the code around the change, not just the change.** Hover a name in
+  the diff and the card now shows where it is defined (anywhere in the repo,
+  with the first lines of its implementation) and where it is used, in this
+  change or across the whole repository. **Open**, `space` or `⌘`-click takes
+  you to the definition in the new **file explorer**: every file in the repo,
+  read-only, laid out like an IDE, with a project tree, tabs, a breadcrumb,
+  and `⌘P` to find any file. The whole implementation is lit; names in it
+  are links, so you can follow a call down several files and come back with
+  `⌥←`. Open it any time from a file's **Explorer** button, the folder button
+  in the header, or `⌘⇧E`. Usage data's `review_finished` now says how often
+  the explorer was opened and by which way in, how many names were followed
+  to their definition, and how many comments were on code outside the change:
+  counts and fixed words only (see the [usage data](https://diffohq.github.io/diffo/telemetry) page).
+- **Comment on code outside the change.** In the file explorer, the **+** in
+  a line's gutter starts a thread on code the change does not touch: "this
+  helper already exists here", "this caller breaks". It goes to your agent
+  with the lines quoted and reads with the notes on the whole changeset; on a
+  pull request it stays private, since GitHub takes comments on the diff alone.
+- **See where a change lands, as one picture.** An agent can now put a
+  **changeset map** in its guide or any reply, with one line instead of a
+  hand-drawn picture: one box per file, grouped by folder, sized by how much
+  changed, with a line on top that says which folders hold most of it. It is
+  drawn from the live diff, so it never goes stale. Click a box to open the
+  file. **Open** shows it large, where you can color the boxes by how each
+  file changed (new code, reworked, removed), by where you are in the review
+  (read, changed since your last review, waiting on you), or by the agent's
+  layers, and size them by
+  **Code** so a big stylesheet or lockfile stops crowding out a small change
+  to logic. Agents write it as a ```` ```changeset-map ```` fence, and are told
+  to use it when where the change lands matters.
 - **Review from your phone.** Below 640px wide, Diffo takes a phone shape
   instead of the desktop page squeezed down. It opens on a list: the layers'
   steps when there are layers, the files when there are not. A file's code

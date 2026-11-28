@@ -202,7 +202,29 @@ export interface FinishedProps {
    * opened: counts only, and only when there were any. */
   reviewerAgents?: number
   reviewerThreads?: number
+  /** How the file explorer was used in this review — counts and fixed words
+   * only, never a path or a name: times it was opened, the ways in that were
+   * used (`EXPLORER_FROM`), jumps to a definition, and comments on code
+   * outside the change in the batch. Only when there were any. */
+  explorer?: number
+  explorerFrom?: readonly string[]
+  definitions?: number
+  outsideComments?: number
 }
+
+/** Every way into the file explorer, as `review_finished` names it. */
+export const EXPLORER_FROM = [
+  'header',
+  'file',
+  'shortcut',
+  'search',
+  'definition',
+  'usage',
+  'palette',
+  'link',
+  'thread',
+] as const
+export type ExplorerFrom = (typeof EXPLORER_FROM)[number]
 
 /**
  * The reviewer asked the agent to start reviewer agents: one event for the
@@ -436,6 +458,13 @@ export class Telemetry {
       ...(props.shareLayers ? { share_layers: true } : {}),
       ...(props.reviewerAgents ? { reviewer_agents: props.reviewerAgents } : {}),
       ...(props.reviewerThreads ? { reviewer_threads: props.reviewerThreads } : {}),
+      ...(props.explorer ? { explorer: props.explorer } : {}),
+      // One flat value, as every property is: "definition,file".
+      ...(props.explorerFrom?.length
+        ? { explorer_from: [...props.explorerFrom].sort().join(',') }
+        : {}),
+      ...(props.definitions ? { definitions: props.definitions } : {}),
+      ...(props.outsideComments ? { outside_comments: props.outsideComments } : {}),
       ...(this.openedAt !== undefined
         ? { duration: durationBucket(this.now() - this.openedAt) }
         : {}),
