@@ -29,6 +29,7 @@ import {
   activePresets,
   DEFAULT_PRESET_SETTINGS,
   findPreset,
+  layersAtOpen,
   PRESET_MESSAGE_MAX,
   parseLayersNote,
   parsePresetPatch,
@@ -626,6 +627,17 @@ export function createApp(
     if (voiceOk) ctx.uiSettings.set('voice', voice.trim())
     if (starOk) answerStar(star)
     if (presetsParsed?.ok && presetStore) {
+      // When new reviews are layered: reported when it changes, with where
+      // it was changed from (the menu, or the waiting screen's button).
+      const before = layersAtOpen(presetStore.settings())
+      const after = layersAtOpen(presetsParsed.settings)
+      if (before !== after) {
+        ctx.telemetry?.layersAtOpenChanged({
+          from: before,
+          to: after,
+          where: body?.atOpenFrom === 'waiting' ? 'waiting' : 'menu',
+        })
+      }
       const kept = new Set(presetsParsed.settings.presets.map((p) => p.id))
       const gone = presetStore.settings().presets.filter((p) => !kept.has(p.id))
       presetStore.saveSettings(presetsParsed.settings)
@@ -989,12 +1001,53 @@ export function createApp(
           : { note: 'layers are already posted, nothing to suggest' }),
       })
     }
+    // The agent, handed the open's ask, judged this change reads fine without
+    // layers. It answers the ask as a post would: "Layering…" gives way to the
+    // agent's line on why.
+    // The reviewer stopped these layers while the agent wrote them: whatever
+    // it posts now is refused, and the refusal is how it hears to stop.
+    if (queue?.layersStopped() && body?.suggest !== true) {
+      return c.json(
+        {
+          error:
+            'the reviewer stopped these layers while you were writing them: post nothing, and go back to listening',
+        },
+        409,
+      )
+    }
+    if (body?.skip === true) {
+      const reason = parseSuggestReason(body.reason)
+      if (!reason) return c.json({ error: 'a skip needs a "reason": one line on why' }, 400)
+      if (review.get().layers) {
+        return c.json({ skipped: false, note: 'layers are already posted, nothing to skip' })
+      }
+      queue?.adoptParkedAtOpen()
+      // Only the open's own ask under "When it helps" leaves the call to the
+      // agent: the reviewer's ask, or "Always", wants layers.
+      const asked = queue?.peekLayersAsk()
+      if (!asked || asked.kind === 'add' || asked.kind === 'own' || asked.atOpen !== 'auto') {
+        return c.json(
+          {
+            error:
+              'only the layers the open asked for under "When it helps" can be skipped; post the layers',
+          },
+          400,
+        )
+      }
+      review.skipLayers(reason)
+      queue?.takeLayersAsk()
+      queue?.layersPosted()
+      return c.json({ skipped: true })
+    }
+    // A post before the first poll answers the open's ask all the same.
+    queue?.adoptParkedAtOpen()
     // The body is the CLI's `{ items, preset? }`; the shared parser reads the
     // agent's own `{ layers, preset? }`, so the list is handed over under its
     // name.
     const parsed = parseLayersPost({
       layers: body?.items,
       ...(body?.preset !== undefined ? { preset: body.preset } : {}),
+      ...(body?.draft !== undefined ? { draft: body.draft } : {}),
     })
     if (!parsed.ok) return c.json({ error: parsed.error }, 400)
     const files = store?.get().files ?? []
@@ -1005,7 +1058,10 @@ export function createApp(
     // layers asked for in the reviewer's own words alone follow no preset.
     // An ask to add what is outside the layers changes neither: the layers
     // still follow the preset and the note they did.
-    const asked = queue?.takeLayersAsk() ?? null
+    // A draft answers nothing yet: the ask stands until the full post, and
+    // only lends the draft its note and preset.
+    const draft = parsed.post.draft === true
+    const asked = (draft ? queue?.peekLayersAsk() : queue?.takeLayersAsk()) ?? null
     const prior = review.get().layers
     const kept = asked === null || asked.kind === 'add'
     const note = kept ? prior?.note : asked.note
@@ -1019,10 +1075,13 @@ export function createApp(
     const layers = review.setLayers(parsed.post.items, {
       ...(preset ? { preset } : {}),
       ...(note ? { note } : {}),
+      draft,
     })
     // The post answers a standing request, if there was one: "Outlining…" gives
-    // way to the outline, and the agent is back in the re-poll grace.
-    queue?.layersPosted()
+    // way to the outline, and the agent is back in the re-poll grace. A draft
+    // only restarts the stall clock: the full post is still owed.
+    if (draft) queue?.layersDrafted()
+    else queue?.layersPosted()
     // Gaps don't refuse the post: the changeset can move while the agent
     // outlines. The agent hears them in the ack and re-posts; until then the
     // reviewer reads them in the trailing layer.
@@ -1054,7 +1113,14 @@ export function createApp(
       }
       return buildLayersRequestPrompt(ctx, null, { kind: 'auto' }, presetSettings())
     }
-    return buildLayersRequestPrompt(ctx, layers?.items ?? null, ask, presetSettings())
+    // A draft whose details never came is not layers to refresh: the ask is
+    // the first split again.
+    return buildLayersRequestPrompt(
+      ctx,
+      layers && !layers.draft ? layers.items : null,
+      ask,
+      presetSettings(),
+    )
   }
 
   app.post('/api/review/layers/request', async (c) => {
@@ -1072,8 +1138,56 @@ export function createApp(
       preset?: unknown
       note?: unknown
       add?: unknown
+      atOpen?: unknown
     } | null
     const settings = presetSettings()
+    // The open's own ask (Settings → Layer a new review), sent by the CLI as
+    // an agent attaches. Nothing to ask for a review that has its layers, a
+    // skip, nothing changed, or an ask already parked for the next poll. An
+    // ask already in an agent's hands — or one that stalled, or a draft whose
+    // details never came — is asked again: this open may be a new session,
+    // and the old one's outline lapses when it polls. A re-attach of the same
+    // agent just gets the ask a second time. It follows the agent's suggested
+    // preset, else the reviewer's default.
+    if (body?.atOpen === true) {
+      const mode = layersAtOpen(settings)
+      const state = review.get()
+      const request = queue.layersRequest()
+      if (
+        mode === 'request' ||
+        (state.layers !== undefined && !state.layers.draft) ||
+        state.layersSkipped !== undefined ||
+        (store?.get().files.length ?? 0) === 0 ||
+        request === 'queued'
+      ) {
+        return c.json({ ok: true, asked: false, atOpen: mode, request })
+      }
+      const owed = queue.peekLayersAsk()
+      if (request !== null && owed && owed.kind !== 'add') {
+        queue.enqueueLayers(owed)
+        return c.json({ ok: true, asked: true, atOpen: mode, request: queue.layersRequest() })
+      }
+      const suggestedPreset = state.layersSuggested?.preset
+      const pick =
+        suggestedPreset && activePresets(settings).some((p) => p.id === suggestedPreset)
+          ? suggestedPreset
+          : presetDefault(settings)
+      const preset =
+        pick === AGENT_PICKS ? undefined : activePresets(settings).find((p) => p.id === pick)
+      const ask: LayersAsk = preset
+        ? { kind: 'preset', id: preset.id, atOpen: mode }
+        : { kind: 'auto', atOpen: mode }
+      queue.enqueueLayers(ask)
+      ctx.telemetry?.layersRequested({
+        kind: reviewKind(),
+        suggested: state.layersSuggested !== undefined,
+        refresh: false,
+        preset: preset ? (preset.builtIn ? 'built-in' : 'custom') : 'agent',
+        note: false,
+        atOpen: mode,
+      })
+      return c.json({ ok: true, asked: true, atOpen: mode, request: queue.layersRequest() })
+    }
     const note = parseLayersNote(body?.note)
     const withNote = note ? { note } : {}
     const wanted = typeof body?.preset === 'string' ? body.preset : presetDefault(settings)
@@ -1098,6 +1212,8 @@ export function createApp(
     // A click while an ask is already on its way replaces the ask; one over a
     // stalled outline is a new one (enqueueLayers withdraws the stalled one).
     const before = queue.layersRequest()
+    // Asking over the agent's skip overrules it: the tab goes back to waiting.
+    review.clearLayersSkipped()
     queue.enqueueLayers(ask)
     if (before === null || before === 'stalled') {
       const state = review.get()
@@ -1118,7 +1234,13 @@ export function createApp(
   app.delete('/api/review/layers', (c) => {
     if (!review) return c.json({ error: 'review unavailable' }, 503)
     const removed = review.removeLayers()
+    const asked = queue ? queue.layersRequest() !== null : false
     queue?.dropLayers()
+    // The reviewer said they do not want them — the layers there, or the ones
+    // on their way: no later open asks again, and the tab says so, with the
+    // way to ask.
+    if (removed) review.skipLayers('You removed the layers.')
+    else if (asked) review.skipLayers('You stopped the layers.')
     return c.json({ removed })
   })
 
@@ -2980,6 +3102,7 @@ export function createApp(
             queued: queue.queuedThreadIds(),
             answered: queue.currentBatch()?.answered ?? [],
             layers: queue.layersRequest(),
+            layersFromOpen: queue.layersFromOpen(),
           }),
           id: String(id++),
         })
@@ -3020,6 +3143,7 @@ export function createApp(
             queued: queue.queuedThreadIds(),
             answered: queue.currentBatch()?.answered ?? [],
             layers: queue.layersRequest(),
+            layersFromOpen: queue.layersFromOpen(),
           }),
           id: String(id++),
         })

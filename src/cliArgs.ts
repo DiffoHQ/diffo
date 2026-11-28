@@ -146,7 +146,14 @@ The loop:
    poll. The one exception is \`"status": "quiet"\`: the reviewer sent
    nothing through twenty polls in a row, so stop, ask the user whether to keep
    listening, and re-poll only on a yes.
-3. Guide: post one only when the changeset needs orientation:
+3. Layers at open: unless the reviewer set Settings → Layer a new review to
+   "When I ask", the open asks for layers itself and your first poll hands
+   you the ask (\`"kind": "layers"\`). Answer it before anything else:
+   ${LAYERS.draft}. Under "When it helps" the call is yours —
+   ${LAYERS.skip}. The layers are then the map of the change: skip the
+   guide (step 3b) and the suggestion flag (step 4's first half).
+3b. Guide (only when the open printed the guide nudge): post one only when
+   the changeset needs orientation:
    ${GUIDE.when}.
    Right after sharing the URL, while the reviewer opens the page, post ONE
    comment on the whole changeset (\`diffo comment -m "…"\`, no file). It is
@@ -620,6 +627,7 @@ Examples:
 
 Usage: diffo layers --suggest ["<why, in one line>"]   at open: this read benefits from layers
                      [--preset <id>]                   and by this preset (diffo preset list)
+       diffo layers --skip "<why, in one line>"        answer the open's ask: no layers needed
        diffo layers --json '<post>'                    post the layers, replacing the last ones
        … | diffo layers --stdin                        the same payload, piped — from a file
                                                        written in a command of its own
@@ -632,6 +640,10 @@ change: follow it too, and over the preset where the two disagree. It is not
 part of the post; the review keeps it. A preset id the reviewer does not
 have is dropped: the layers are kept, following none, and the ack's "note"
 says so.
+
+Draft first: ${LAYERS.draft}.
+Skipping: only an ask the open made under "When it helps" may be skipped —
+${LAYERS.skip}.
 
 Each layer is ${LAYERS.what}.
 Summary: ${LAYERS.summary}.
@@ -658,10 +670,13 @@ Shape: ${LAYERS.shape}
 
 Output: {"ok":true,"layers":4,"next_step":"…"}
         {"ok":true,"layers":4,"uncovered":[{"path":"src/a.ts","ranges":["88-95"]},{"path":"src/b.ts"}],"next_step":"…"}
+        {"ok":true,"layers":4,"draft":true,"next_step":"…"}
         {"ok":true,"suggested":true,"next_step":"…"}
+        {"ok":true,"skipped":true,"next_step":"…"}
 
 Examples:
   diffo layers --suggest "the parser change explains the rest"
+  diffo layers --skip "one guard added in a single function"
   diffo layers --suggest "38 files, most of them implementation" --preset importance
   diffo layers --json '[{"title":"Parser contract","summary":"The contract the rest of the change leans on: bad input now comes back as null, not an exception.","files":["src/parse.ts"],"decisions":[{"text":"Bad input returns null, not a throw","detail":"Callers already branch on null for a missing value; a throw would need a try at every site.","at":"src/parse.ts:41-46"}]},{"title":"Callers adapted","kind":"mechanical","summary":"Call sites following the new return type.","files":["src/cli.ts","src/api.ts"]}]'`,
   preset: `diffo preset: the reviewer's layers presets — list them, show one, edit one, answer about one
@@ -1029,6 +1044,7 @@ export type LayersSource =
   | { kind: 'json'; text: string }
   | { kind: 'stdin' }
   | { kind: 'suggest'; reason: string | null; preset: string | null }
+  | { kind: 'skip'; reason: string }
 
 const VERBS = new Set([
   'poll',
@@ -1265,6 +1281,7 @@ function parseLayersVerb(rest: string[]): CliCommand {
         json: { type: 'string' },
         stdin: { type: 'boolean' },
         suggest: { type: 'boolean' },
+        skip: { type: 'boolean' },
         preset: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -1273,12 +1290,25 @@ function parseLayersVerb(rest: string[]): CliCommand {
   if (!parsed.ok) return { kind: 'error', message: parsed.message }
   const { values, positionals } = parsed.value
   if (values.help) return { kind: 'help', topic: 'layers' }
-  const sources = [values.json !== undefined, values.stdin === true, values.suggest === true]
+  const sources = [
+    values.json !== undefined,
+    values.stdin === true,
+    values.suggest === true,
+    values.skip === true,
+  ]
   if (sources.filter(Boolean).length !== 1) {
     return {
       kind: 'error',
-      message: 'layers takes exactly one of --json <post>, --stdin, or --suggest ["<why>"]',
+      message:
+        'layers takes exactly one of --json <post>, --stdin, --suggest ["<why>"], or --skip "<why>"',
     }
+  }
+  if (values.skip) {
+    const reason = positionals.length === 1 ? parseSuggestReason(positionals[0]) : undefined
+    if (!reason || values.preset !== undefined) {
+      return { kind: 'error', message: '--skip takes one reason, quoted: `--skip "<why>"`' }
+    }
+    return { kind: 'layers', source: { kind: 'skip', reason } }
   }
   if (values.preset !== undefined && !values.suggest) {
     return {

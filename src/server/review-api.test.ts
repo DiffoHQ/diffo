@@ -1886,6 +1886,214 @@ describe('the layers request loop', () => {
   })
 })
 
+describe('layers at open', () => {
+  const poll = (app: ReturnType<typeof setup>['app']) =>
+    Promise.resolve(app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } })).then(
+      pollResult,
+    )
+  const withSetting = (atOpen: string) => {
+    const root = tempRepo()
+    const kv = new Map<string, string>([
+      ['layersPresets', JSON.stringify({ presets: [], disabled: [], default: 'agent', atOpen })],
+    ])
+    const queue = new DeliveryQueue()
+    const review = new ReviewStore(root, makeDb(root), { kind: 'working-tree' })
+    const app = createApp(
+      {
+        root,
+        spec: { kind: 'working-tree' },
+        clientDir: '/nope',
+        uiSettings: { get: (k) => kv.get(k) ?? null, set: (k, v) => void kv.set(k, v) },
+      },
+      new ChangesetStore(root, { kind: 'working-tree' }),
+      review,
+      queue,
+    )
+    return { app, queue, review }
+  }
+
+  it('by default the open parks a layers ask that may skip, and the first poll carries it', async () => {
+    const { app, queue } = setup()
+    const res = await post(app, '/api/review/layers/request', { atOpen: true })
+    expect(await res.json()).toMatchObject({ asked: true, atOpen: 'auto', request: 'queued' })
+    const payload = await poll(app)
+    expect(payload.kind).toBe('layers')
+    expect(payload.prompt).toContain('just opened')
+    expect(payload.prompt).toContain('post no guide comment')
+    expect(payload.prompt).toContain('layers --skip')
+    expect(payload.prompt).toContain('"draft": true')
+    expect(queue.layersRequest()).toBe('outlining')
+  })
+
+  it('"always" asks without the way out; "request" asks nothing', async () => {
+    const always = withSetting('always')
+    await post(always.app, '/api/review/layers/request', { atOpen: true })
+    const payload = await poll(always.app)
+    expect(payload.prompt).toContain('on every review')
+    expect(payload.prompt).not.toContain('layers --skip')
+
+    const request = withSetting('request')
+    const res = await post(request.app, '/api/review/layers/request', { atOpen: true })
+    expect(await res.json()).toMatchObject({ asked: false, atOpen: 'request', request: null })
+    expect(request.queue.take()).toBeNull()
+  })
+
+  it('never re-asks: not over layers, a skip, or an ask already on its way', async () => {
+    const { app, queue, review } = setup()
+    await post(app, '/api/review/layers/request', { atOpen: true })
+    const again = await post(app, '/api/review/layers/request', { atOpen: true })
+    expect(await again.json()).toMatchObject({ asked: false, request: 'queued' })
+    queue.dropLayers()
+    review.skipLayers('one small fix')
+    const skipped = await post(app, '/api/review/layers/request', { atOpen: true })
+    expect(await skipped.json()).toMatchObject({ asked: false })
+  })
+
+  it('a draft shows at once and keeps the ask standing until the full post', async () => {
+    const { app, queue, review } = setup()
+    await post(app, '/api/review/layers/request', { atOpen: true })
+    await poll(app)
+    await post(app, '/api/review/layers', {
+      items: [{ title: 'A', files: ['app.ts'] }],
+      draft: true,
+    })
+    expect(review.get().layers?.draft).toBe(true)
+    expect(queue.layersRequest()).toBe('outlining')
+    const firstId = review.get().layers?.items[0]?.id
+    await post(app, '/api/review/layers', {
+      items: [{ title: 'A', summary: 'The whole step.', files: ['app.ts'] }],
+    })
+    expect(review.get().layers?.draft).toBeUndefined()
+    expect(review.get().layers?.items[0]?.id).toBe(firstId)
+    expect(queue.layersRequest()).toBeNull()
+  })
+
+  it('a skip answers the ask with a reason, and asking anyway clears it', async () => {
+    const { app, queue, review } = setup()
+    await post(app, '/api/review/layers/request', { atOpen: true })
+    await poll(app)
+    const missing = await post(app, '/api/review/layers', { skip: true })
+    expect(missing.status).toBe(400)
+    const res = await post(app, '/api/review/layers', { skip: true, reason: 'One small fix' })
+    expect(await res.json()).toMatchObject({ skipped: true })
+    expect(review.get().layersSkipped).toEqual({ reason: 'One small fix' })
+    expect(queue.layersRequest()).toBeNull()
+    await post(app, '/api/review/layers/request')
+    expect(review.get().layersSkipped).toBeUndefined()
+    expect(queue.layersRequest()).toBe('queued')
+  })
+
+  it('a skip or a post before the first poll answers the open’s ask: the poll does not repeat it', async () => {
+    const skipping = setup()
+    await post(skipping.app, '/api/review/layers/request', { atOpen: true })
+    const res = await post(skipping.app, '/api/review/layers', { skip: true, reason: 'One fix' })
+    expect(await res.json()).toMatchObject({ skipped: true })
+    expect(skipping.queue.layersRequest()).toBeNull()
+    expect(skipping.queue.take()).toBeNull()
+
+    const posting = setup()
+    await post(posting.app, '/api/review/layers/request', { atOpen: true })
+    await post(posting.app, '/api/review/layers', {
+      items: [{ title: 'A', files: ['app.ts'] }],
+      draft: true,
+    })
+    expect(posting.queue.layersRequest()).toBe('outlining')
+    expect(posting.queue.take()).toBeNull()
+    await post(posting.app, '/api/review/layers', { items: [{ title: 'A', files: ['app.ts'] }] })
+    expect(posting.queue.layersRequest()).toBeNull()
+  })
+
+  it('only the open’s ask under "When it helps" may be skipped', async () => {
+    const always = withSetting('always')
+    await post(always.app, '/api/review/layers/request', { atOpen: true })
+    await poll(always.app)
+    const refused = await post(always.app, '/api/review/layers', { skip: true, reason: 'small' })
+    expect(refused.status).toBe(400)
+    expect(always.queue.layersRequest()).toBe('outlining')
+
+    const asked = setup()
+    await post(asked.app, '/api/review/layers/request')
+    await poll(asked.app)
+    const res = await post(asked.app, '/api/review/layers', { skip: true, reason: 'small' })
+    expect(res.status).toBe(400)
+    expect(asked.review.get().layersSkipped).toBeUndefined()
+  })
+
+  it('an open over an ask in an agent’s hands, or a draft whose details never came, asks again', async () => {
+    const { app, queue } = setup()
+    await post(app, '/api/review/layers/request', { atOpen: true })
+    await poll(app)
+    expect(queue.layersRequest()).toBe('outlining')
+    const again = await post(app, '/api/review/layers/request', { atOpen: true })
+    expect(await again.json()).toMatchObject({ asked: true })
+    const payload = await poll(app)
+    expect(payload.kind).toBe('layers')
+    expect(payload.prompt).toContain('just opened')
+
+    const stale = setup()
+    stale.review.setLayers([{ title: 'A', files: ['app.ts'] }], { draft: true })
+    const res = await post(stale.app, '/api/review/layers/request', { atOpen: true })
+    expect(await res.json()).toMatchObject({ asked: true })
+    const ask = await poll(stale.app)
+    // The draft is not layers to refresh: the ask is the first split again.
+    expect(ask.prompt).not.toContain('refresh the layers')
+    expect(ask.prompt).toContain('Draft first')
+  })
+
+  it('stopping layers the agent is writing refuses its post, and is remembered', async () => {
+    const { app, queue, review } = setup()
+    await post(app, '/api/review/layers/request', { atOpen: true })
+    await poll(app)
+    await app.request('/api/review/layers', { method: 'DELETE' })
+    expect(queue.layersRequest()).toBeNull()
+    // Still at work, only not on layers: not shown as gone.
+    expect(queue.presence()).toBe('working')
+    expect(review.get().layersSkipped).toEqual({ reason: 'You stopped the layers.' })
+    const late = await post(app, '/api/review/layers', {
+      items: [{ title: 'A', files: ['app.ts'] }],
+    })
+    expect(late.status).toBe(409)
+    expect(((await late.json()) as { error: string }).error).toContain('stopped')
+    expect(review.get().layers).toBeUndefined()
+    const skip = await post(app, '/api/review/layers', { skip: true, reason: 'x' })
+    expect(skip.status).toBe(409)
+    // Asking again clears the stop: the next post lands.
+    await post(app, '/api/review/layers/request')
+    await poll(app)
+    const res = await post(app, '/api/review/layers', {
+      items: [{ title: 'A', files: ['app.ts'] }],
+    })
+    expect(res.status).toBe(200)
+  })
+
+  it('removing the layers is remembered: no later open asks for them again', async () => {
+    const { app, review } = setup()
+    await post(app, '/api/review/layers', { items: [{ title: 'A', files: ['app.ts'] }] })
+    await app.request('/api/review/layers', { method: 'DELETE' })
+    expect(review.get().layersSkipped).toEqual({ reason: 'You removed the layers.' })
+    const res = await post(app, '/api/review/layers/request', { atOpen: true })
+    expect(await res.json()).toMatchObject({ asked: false })
+  })
+
+  it('a refresh over full layers is not told to draft first', async () => {
+    const { app } = setup()
+    await post(app, '/api/review/layers', { items: [{ title: 'A', files: ['app.ts'] }] })
+    await post(app, '/api/review/layers/request')
+    const payload = await poll(app)
+    expect(payload.prompt).toContain('refresh the layers')
+    expect(payload.prompt).not.toContain('Draft first')
+  })
+
+  it('layers answer a skip, and a skip over layers is refused', async () => {
+    const { app, review } = setup()
+    review.skipLayers('One small fix')
+    await post(app, '/api/review/layers', { items: [{ title: 'A', files: ['app.ts'] }] })
+    expect(review.get().layersSkipped).toBeUndefined()
+    const res = await post(app, '/api/review/layers', { skip: true, reason: 'too late' })
+    expect(await res.json()).toMatchObject({ skipped: false })
+  })
+})
+
 describe('editing a message', () => {
   const agentPoll = async (app: ReturnType<typeof setup>['app']) =>
     pollResult(await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } }))

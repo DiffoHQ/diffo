@@ -1109,6 +1109,26 @@ describe('DeliveryQueue — the layers request', () => {
     q.end()
   })
 
+  it('a draft keeps the ask standing, restarts the stall clock, and lends its ask', async () => {
+    const q = new DeliveryQueue(undefined, undefined, {}, undefined, 60)
+    q.enqueueLayers({ kind: 'auto', atOpen: 'auto' })
+    q.confirm(q.take()!, [])
+    await sleep(40)
+    q.layersDrafted()
+    // Past the first window, not past the restarted one: still being written.
+    await sleep(40)
+    expect(q.layersRequest()).toBe('outlining')
+    expect(q.peekLayersAsk()).toEqual({ kind: 'auto', atOpen: 'auto' })
+    // The full post takes the ask and concludes it.
+    expect(q.takeLayersAsk()).toEqual({ kind: 'auto', atOpen: 'auto' })
+    expect(q.layersPosted()).not.toBeNull()
+    expect(q.layersRequest()).toBeNull()
+    // A draft nobody asked for concludes and restarts nothing.
+    q.layersDrafted()
+    expect(q.layersRequest()).toBeNull()
+    q.end()
+  })
+
   it('asking again over a stalled outline withdraws it and parks the new ask', async () => {
     const q = new DeliveryQueue(undefined, undefined, {}, undefined, 10)
     q.enqueueLayers()
@@ -1147,6 +1167,19 @@ describe('DeliveryQueue — the layers request', () => {
     expect(q.takeLayersAsk()).toBeNull()
   })
 
+  it('says whether the layers on their way came from the open or the reviewer', () => {
+    const q = new DeliveryQueue()
+    expect(q.layersFromOpen()).toBe(false)
+    q.enqueueLayers({ kind: 'auto', atOpen: 'auto' })
+    expect(q.layersFromOpen()).toBe(true)
+    q.confirm(q.take()!, [])
+    expect(q.layersFromOpen()).toBe(true)
+    // The reviewer asks again: theirs now.
+    q.enqueueLayers({ kind: 'auto' })
+    expect(q.layersFromOpen()).toBe(false)
+    q.end()
+  })
+
   it('dropLayers withdraws a parked request and an outline in flight alike', () => {
     const q = new DeliveryQueue()
     q.enqueueLayers()
@@ -1158,7 +1191,12 @@ describe('DeliveryQueue — the layers request', () => {
     expect(q.layersRequest()).toBe('outlining')
     q.dropLayers()
     expect(q.layersRequest()).toBeNull()
-    expect(q.presence()).toBe('waiting')
+    // The agent was writing and cannot be interrupted: it reads as working,
+    // not gone, until it polls again, and its late post is refused.
+    expect(q.presence()).toBe('working')
+    expect(q.layersStopped()).toBe(true)
+    q.enqueueLayers()
+    expect(q.layersStopped()).toBe(false)
   })
 
   it('is scoped like any feedback, and end() clears an outline in flight', () => {

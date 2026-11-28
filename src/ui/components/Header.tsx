@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import type { LayersAtOpen } from '../../shared/presets.js'
 import type { Changeset, PrInfo } from '../../shared/types.js'
 import { REVIEWER_STATUS_WORDS, type ReviewerRow, reviewerRows, useReviewers } from '../actors.js'
 import type { Presence, PresenceReason } from '../api.js'
@@ -629,12 +630,33 @@ export interface HeaderSettings {
   onShowVoice?: () => void
   /** Opens the Layers dialog: what the layers are for — presets, the default. */
   onShowLayers?: () => void
+  /** When the agent layers a review it opens (see shared/presets.ts). */
+  layersAtOpen?: LayersAtOpen
+  onSetLayersAtOpen?: (when: LayersAtOpen) => void
+  /** A callout from the Settings button, pointing at it: what just changed
+   * and that it lives here. Opening the menu dismisses it. */
+  hint?: { text: ReactNode; onDismiss: () => void }
   /** Opens the reviewer agents dialog: their roles, and bringing one in. */
   onShowReviewers?: () => void
   onShowShortcuts?: () => void
   /** Opens the Privacy dialog, where the usage-data switch lives. */
   onShowPrivacy?: () => void
 }
+
+/** The Settings menu's choices for when the agent layers a review. */
+const LAYERS_AT_OPEN_CHOICES: readonly { value: LayersAtOpen; label: string; tip: string }[] = [
+  {
+    value: 'auto',
+    label: 'When it helps',
+    tip: 'The agent layers every change that reads better in order, and says why when it skips one',
+  },
+  { value: 'always', label: 'Always', tip: 'The agent layers every change it opens' },
+  {
+    value: 'request',
+    label: 'When I ask',
+    tip: 'No layers until you ask for them on the Layers tab',
+  },
+]
 
 export function Header({
   changeset,
@@ -681,6 +703,9 @@ export function Header({
     onShowShortcuts,
     onShowPrivacy,
     onShowLayers,
+    layersAtOpen,
+    onSetLayersAtOpen,
+    hint,
     onShowReviewers,
   } = settings
   // The reviewers still at it walk the header with the agent's critter, each
@@ -694,7 +719,7 @@ export function Header({
     return state ? [{ name: row.name, hue: row.hue, state }] : []
   })
   const settingsMenu = (
-    <Menu label="Settings" triggerClassName="btn btn-ghost btn-icon">
+    <Menu label="Settings" icon="gear" triggerClassName="btn btn-ghost btn-icon">
       {(close) => (
         <>
           {/* On a phone the header has no room for these, so the menu carries them. */}
@@ -827,6 +852,27 @@ export function Header({
               Reviewer agents
             </MenuItem>
           )}
+          {onSetLayersAtOpen && (
+            <>
+              {(onSetTheme || onSetCritter || onShowVoice || onShowLayers || onShowReviewers) && (
+                <MenuSep />
+              )}
+              <MenuLabel>Layer a new review</MenuLabel>
+              {LAYERS_AT_OPEN_CHOICES.map(({ value, label, tip }) => (
+                <MenuItem
+                  key={value}
+                  checked={layersAtOpen === value}
+                  title={tip}
+                  onClick={() => {
+                    close()
+                    onSetLayersAtOpen(value)
+                  }}
+                >
+                  {label}
+                </MenuItem>
+              ))}
+            </>
+          )}
           {onShowShortcuts && (
             <>
               {(onSetTheme || onSetCritter || onShowVoice || onShowLayers) && <MenuSep />}
@@ -877,6 +923,32 @@ export function Header({
       )}
     </Menu>
   )
+  // The menu, with its callout when there is one: the button lit, a card
+  // under it pointing up at it.
+  const settingsSlot = (
+    <span
+      className="hdr-settings"
+      data-hint={hint ? '' : undefined}
+      onClickCapture={hint ? hint.onDismiss : undefined}
+    >
+      {settingsMenu}
+      {hint && (
+        <span className="settings-callout" role="status">
+          <span>{hint.text}</span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={(e) => {
+              e.stopPropagation()
+              hint.onDismiss()
+            }}
+          >
+            Got it
+          </button>
+        </span>
+      )}
+    </span>
+  )
   const finishLabel = changeset.pr
     ? `Submit${publicDrafts > 0 ? ` (${publicDrafts})` : ''}`
     : `Finish${openComments > 0 ? ` (${openComments})` : ''}`
@@ -926,7 +998,7 @@ export function Header({
             {finishLabel}
           </button>
         )}
-        {settingsMenu}
+        {settingsSlot}
         {phone.progress != null && (
           <span className="prog-track top-phone-prog" aria-hidden="true">
             <i style={{ width: `${Math.round(phone.progress * 100)}%` }} />
@@ -1050,7 +1122,7 @@ export function Header({
           )}
         </button>
       )}
-      {settingsMenu}
+      {settingsSlot}
       {/* The right edge's switch, last in the bar so it never moves: the twin of
           the file list's switch at the left edge. */}
       {agent.reviewersPanel && (

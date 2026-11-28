@@ -304,6 +304,7 @@ export function LayerRail({
   onAskFile,
   onRefresh,
   request = null,
+  draft = false,
   preset,
   onOpenPresets,
   onRemove,
@@ -351,6 +352,9 @@ export function LayerRail({
   /** A re-outline is in flight — parked behind the agent's open threads, or in
    * its hands. The line says which, and cannot be clicked again. */
   request?: LayersRequest
+  /** The layers on screen are the agent's quick first pass: summaries,
+   * pictures and highlights are still being written. */
+  draft?: boolean
   /** What the outline follows (see shared/presets.ts), for the head of the
    * rail: the preset's name is the title, and the line under it is its one
    * line on what the layers show and who picked it, with the agent's why on
@@ -716,11 +720,11 @@ export function LayerRail({
         {/* What the layers follow, in full, only when asked for: the head
             itself stays one line, whatever the reviewer's note runs to. */}
         {!source && aboutOpen && about}
-        {request !== null && (
+        {(request !== null || draft) && (
           <div className="lr-status" aria-live="polite">
-            {request === 'stalled' ? (
+            {request === 'stalled' || request === null ? (
               <>
-                No layers came back.
+                {draft ? 'The details never came.' : 'No layers came back.'}
                 {onRefresh && (
                   <button
                     type="button"
@@ -742,9 +746,11 @@ export function LayerRail({
                   <i />
                 </span>{' '}
                 {request === 'outlining'
-                  ? adding
-                    ? 'Adding to the layers…'
-                    : 'Layering again…'
+                  ? draft
+                    ? 'Writing the details…'
+                    : adding
+                      ? 'Adding to the layers…'
+                      : 'Layering again…'
                   : 'Asked · after the agent’s open threads'}
               </>
             )}

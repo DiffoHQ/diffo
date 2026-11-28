@@ -332,9 +332,11 @@ export function IconSprite() {
         </g>
       </symbol>
       <symbol id="i-gear" viewBox="0 0 16 16">
-        <g fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+        {/* A cog in outline — eight rounded teeth around a hollow hub, the
+            settings mark people know — drawn as one stroked path. */}
+        <g fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
+          <path d="M6.49 3.08 L6.86 1.19 L9.14 1.19 L9.51 3.08 L10.42 3.45 L12.01 2.38 L13.62 3.99 L12.55 5.58 L12.92 6.49 L14.81 6.86 L14.81 9.14 L12.92 9.51 L12.55 10.42 L13.62 12.01 L12.01 13.62 L10.42 12.55 L9.51 12.92 L9.14 14.81 L6.86 14.81 L6.49 12.92 L5.58 12.55 L3.99 13.62 L2.38 12.01 L3.45 10.42 L3.08 9.51 L1.19 9.14 L1.19 6.86 L3.08 6.49 L3.45 5.58 L2.38 3.99 L3.99 2.38 L5.58 3.45Z" />
           <circle cx="8" cy="8" r="2.1" />
-          <path d="M8 1.8l.8 1.6 1.8-.5.5 1.8 1.6.8-1 1.5 1 1.5-1.6.8-.5 1.8-1.8-.5L8 14.2l-.8-1.6-1.8.5-.5-1.8-1.6-.8 1-1.5-1-1.5 1.6-.8.5-1.8 1.8.5z" />
         </g>
       </symbol>
       <symbol id="i-arrow" viewBox="0 0 16 16">

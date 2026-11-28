@@ -12,7 +12,8 @@ import type { FailureReason } from './failureReason.js'
  * Anonymous usage data, Homebrew-style: on by default, announced in the review
  * page before the first event leaves, one command or variable to turn off. Two
  * events per review, `review_opened` and `review_finished`, `layers_requested`
- * when the reviewer asks for layers, `reviewers_requested` when they ask for
+ * when the reviewer asks for layers, `layers_at_open_changed` when they change
+ * when new reviews are layered, `reviewers_requested` when they ask for
  * reviewer agents (one per ask, never one per reviewer), `review_failed` for an open that never
  * became a review, and one last `telemetry_disabled` when a
  * machine that has reported turns it off; `send`
@@ -172,6 +173,15 @@ export interface OpenedProps {
   sharedLayers?: boolean
 }
 
+export interface LayersAtOpenProps {
+  /** The setting before and after (Settings → Layer a new review). */
+  from: 'auto' | 'always' | 'request'
+  to: 'auto' | 'always' | 'request'
+  /** Where it was changed: the Settings menu, or the button on the screen
+   * shown while the agent writes the layers. */
+  where: 'menu' | 'waiting'
+}
+
 export interface SharedProps {
   /** The guide comment was edited in place rather than posted new. */
   update: boolean
@@ -242,6 +252,8 @@ export interface LayersRequestedProps {
   preset: LayersAskKind
   /** The ask carried a note for this change. Never the note. */
   note: boolean
+  /** The open asked, not the reviewer (Settings → Layer a new review). */
+  atOpen?: 'auto' | 'always'
 }
 
 export type LayersAskKind = 'agent' | 'built-in' | 'custom' | 'one-time' | 'add'
@@ -366,6 +378,7 @@ export class Telemetry {
       refresh: props.refresh,
       preset: props.preset,
       note: props.note,
+      ...(props.atOpen ? { at_open: props.atOpen } : {}),
     })
   }
 
@@ -382,6 +395,14 @@ export class Telemetry {
       ...(props.set !== undefined ? { set: props.set } : {}),
       ...(props.agentPick ? { agent_pick: true } : {}),
     })
+  }
+
+  /** The reviewer changed when new reviews are layered — turning layering at
+   * open off from the waiting screen above all. Only the setting's values and
+   * where it was changed. */
+  layersAtOpenChanged(props: LayersAtOpenProps): void {
+    if (!this.armed()) return
+    this.send('layers_at_open_changed', { from: props.from, to: props.to, where: props.where })
   }
 
   /** `diffo share` posted a reading guide on a pull request. */

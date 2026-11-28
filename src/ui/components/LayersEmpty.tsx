@@ -24,9 +24,21 @@ import {
  *              and give the action back
  *   noagent    nobody is attached, so nobody can outline — Invite instead
  *
+ * A quiet tab the agent skipped (the open asked, Settings → Layer a new
+ * review, and it judged the change reads fine without) leads with its line on
+ * why, and the button asks anyway.
+ *
  * The quiet state also says what the layers will be for: a "Layer by" picker,
  * opening on the reviewer's default preset, so the ask carries the choice.
  */
+/** Title and meta widths, in percent, for the placeholder rows. */
+const SKELETON_WIDTHS: readonly [number, number][] = [
+  [78, 34],
+  [62, 28],
+  [70, 40],
+  [54, 30],
+]
+
 export type LayersEmptyState = 'quiet' | 'queued' | 'outlining' | 'stalled' | 'noagent'
 
 export function LayersEmpty({
@@ -37,8 +49,15 @@ export function LayersEmpty({
   defaultPreset = AGENT_PICKS,
   onManagePresets,
   suggested,
+  skipped,
+  atOpenOff = false,
 }: {
   state: LayersEmptyState
+  /** New reviews are layered only when asked (Settings → Layer a new review:
+   * When I ask): the quiet tab says where to turn that back on. */
+  atOpenOff?: boolean
+  /** The agent's line on why it skipped the layers the open asked for. */
+  skipped?: string
   /** Ask for the layers: what to layer by, and a note for this change. With
    * no presets to pick from, nothing is sent and the default applies. */
   onOutline?: (ask?: LayersAskInput) => void
@@ -95,24 +114,46 @@ export function LayersEmpty({
   ) : undefined
   if (state === 'queued' || state === 'outlining') {
     const outlining = state === 'outlining'
+    // The rail as it will be — its head, its status line, its rows — with
+    // placeholders where the titles and counts go, so the layers land in
+    // the shape the reviewer was already looking at.
     return (
-      <div className="rail-scroll">
-        <div className="ch-empty" data-state={state} aria-live="polite">
-          <h2 className="ch-empty-title">
+      <>
+        <div className="lr-head">
+          <div className="lr-head-row">
+            <span className="lr-title lr-title-plain">Layers</span>
+          </div>
+          <div className="lr-status" data-state={state} aria-live="polite">
             <span className={`ch-working${outlining ? '' : ' ch-working-idle'}`} aria-hidden="true">
               <i />
               <i />
               <i />
-            </span>
-            {outlining ? 'Layering…' : 'Asked'}
-          </h2>
-          <p className="ch-empty-sub">
-            {outlining
-              ? 'The layers appear here as soon as the agent posts them.'
-              : 'The agent starts once it finishes the threads it’s answering.'}
-          </p>
+            </span>{' '}
+            {outlining ? 'Layering…' : 'Asked · the agent starts as soon as it’s free'}
+          </div>
         </div>
-      </div>
+        <div className="rail-scroll lr-skel" aria-hidden="true">
+          {SKELETON_WIDTHS.map(([title, meta], i) => (
+            <div key={title} className="ch-layer">
+              <div className="row row-layer">
+                <span className="row-box" />
+                <span className="row-pick">
+                  <span className="row-name">
+                    <span className="row-num">{i + 1}</span>
+                    <span className="row-base">
+                      <span className="lo-ghost" style={{ width: `${title}%` }} />
+                    </span>
+                  </span>
+                  <span className="ch-sub">
+                    <span className="lo-ghost" style={{ width: `${meta}%` }} />
+                  </span>
+                </span>
+                <span className="row-right" />
+              </div>
+            </div>
+          ))}
+        </div>
+      </>
     )
   }
   if (state === 'stalled') {
@@ -141,10 +182,17 @@ export function LayersEmpty({
     <div className="rail-scroll">
       <div className="ch-empty" data-state={state} aria-live="polite">
         {/* The tab already says "Layers": one line on what they are, and the
-            action. */}
-        <p className="ch-empty-sub">
-          The agent groups related changes into layers, so you review one idea at a time.
-        </p>
+            action — or, when the agent skipped them, its line on why. */}
+        {skipped && state !== 'noagent' ? (
+          <>
+            <h2 className="ch-empty-title">No layers for this one</h2>
+            <p className="ch-empty-sub">{skipped}</p>
+          </>
+        ) : (
+          <p className="ch-empty-sub">
+            The agent groups related changes into layers, so you review one idea at a time.
+          </p>
+        )}
         {state === 'noagent' ? (
           <>
             <p className="ch-empty-note">No agent is attached to layer it.</p>
@@ -175,7 +223,7 @@ export function LayersEmpty({
               disabled={!onOutline || (presets !== undefined && !askReady(draft))}
             >
               <Icon name="list" size="sm" />
-              Ask the agent for layers
+              {skipped ? 'Ask for layers anyway' : 'Ask the agent for layers'}
             </button>
             {presets && onOutline && (
               <button
@@ -199,6 +247,15 @@ export function LayersEmpty({
             {...(onManagePresets ? { onManagePresets } : {})}
             onClose={() => setAsking(null)}
           />
+        )}
+        {atOpenOff && state !== 'noagent' && (
+          <p className="ch-empty-note lo-off-hint">
+            To have the agent layer every review, turn it on in{' '}
+            <span className="lo-off-path">
+              <Icon name="gear" size="sm" /> Settings → Layer a new review
+            </span>
+            .
+          </p>
         )}
         {/* With the picker up, the presets dialog is the last item of its menu. */}
         {onManagePresets && (!presets || state === 'noagent') && (

@@ -144,6 +144,7 @@ export function buildCliCommands(cli: string) {
     layersSuggest: `${cli} layers --suggest "<why, in one line>" [--preset <id>]`,
     layers: `${cli} layers --json '<post>'`,
     layersStdin: `${cli} layers --stdin`,
+    layersSkip: `${cli} layers --skip "<why, in one line>"`,
     // The conversation about a layers preset: edit it, or answer.
     presetUpdate: `${cli} preset update <id> --json '{ "<field>": "…" }' --message "<what changed>"`,
     presetReply: `${cli} preset reply <id> --message "<text>"`,
@@ -519,6 +520,9 @@ export const ACK_NEXT_STEP = {
   commentPrComment: `It's in the review as your comment, with the suggested review comment under it. The reviewer adds it to their review, edits it first, or dismisses it — nothing posts on its own. Continue with the review threads, then run \`${CLI_COMMANDS.poll}\`.`,
   layers: `The layers are live in the reviewer's Layers tab, resolved against the changeset as it moves. Files you touch later land in a trailing "Since your review" layer until you re-post the whole list. Continue with the review threads, then run \`${CLI_COMMANDS.poll}\`.`,
   layersSuggested: `The review now offers layers to the reviewer. Mention it in your handoff too — "say layers and I'll split it into layers" — and post it with \`${CLI_COMMANDS.layers}\` when they ask. Then run \`${CLI_COMMANDS.poll}\`.`,
+  layersDraft: `The draft is live: the reviewer is reading it now. Write the full layers next, before anything else, and post them with \`${CLI_COMMANDS.layers}\` without "draft" — the same titles keep the reviewer's place. Until then the review shows the layers as still being written.`,
+  layersSkipped: `The reviewer's Layers tab now shows your line instead of waiting, and offers to ask for layers anyway. Continue with the review threads, then run \`${CLI_COMMANDS.poll}\`.`,
+  layersSkipLate: `This review already carries layers, so there is nothing to skip. If they are your draft, post the full layers with \`${CLI_COMMANDS.layers}\`; then run \`${CLI_COMMANDS.poll}\`.`,
   layersAlready: `This review already carries layers, so there is nothing to suggest — re-post the whole list with \`${CLI_COMMANDS.layers}\` if the layers are stale. Then run \`${CLI_COMMANDS.poll}\`.`,
   layersUncovered: `The layers are live, but part of the changeset is in no layer and reads under "Since your review" until it is: `,
   presetUpdate: `The preset is changed, and the reviewer sees your message and the change in the Layers presets dialog, with an undo. Nothing else is owed for it. Then run \`${CLI_COMMANDS.poll}\`.`,
@@ -744,9 +748,15 @@ export const LAYERS = {
    * points somewhere different in each. */
   highlight:
     'highlight by default — on each file object, "highlight" the head-side lines this step is about: "40", "12-18", or a list of up to thirty. The reviewer sees them lit, the rest dimmed, and can fold the rest away. A highlight claims the changed lines it lights for this step, and a hunk it lights nothing in is another step\'s; a file or hunk listed without a highlight claims all of its changed lines. Each changed line belongs to exactly one layer: a hunk two steps share is listed in both, each highlighting its own lines, and the post is refused when two layers claim the same line. A deleted line goes with the head line right after it. Leave "highlight" out only when every changed line of the file is this step\'s — a new file read top to bottom, a mechanical step',
+  /** Two passes, so the reviewer never waits on the heavy part: the split
+   * is quick to write, the summaries, pictures and highlights are not. */
+  draft:
+    'post twice, so the reviewer starts reading at once. First a draft, fast: the titles in order, each file in its layer (a range only where a file splits across steps), a one-line summary each, and nothing else — no pictures, decisions or highlights — with "draft": true at the top level. Then write the full layers and re-post the whole list without "draft", keeping the draft\'s titles so the reviewer keeps their place. A change small enough to layer in one go may skip the draft',
+  /** The open's ask, under "When it helps": the agent may decline, out loud. */
+  skip: 'the open asked for these, not the reviewer, so whether this change needs layers is your call: when it is one idea a reader follows top to bottom — a small fix, a file or two, a wide diff that is one mechanical move — skip them with `diffo layers --skip "<why, in one line>"` and the reviewer reads it file by file. Most changes read better in layers; when unsure, layer it',
   /** The payload, in one line. */
   shape:
-    '{ "preset": { "id": "<the preset id the ask names>", "picked": true (only when the ask left the pick to you), "why": "<one line, only when picked>" }, "layers": [{ "title": "…", "summary": "…", "kind": "mechanical" | "background" (optional), "files": ["src/a.ts", { "path": "src/b.ts", "note": "why this file is in this step", "highlight": ["12-18", "40"] }, "src/c.ts:12-40"], "decisions": [{ "text": "…", "detail": "…", "at": "src/a.ts:12-18" | ["src/a.ts:12-18", "test/a.test.ts:40"] }] (optional, at most five) }] } — a bare list of layers is accepted too, as layers following no preset',
+    '{ "preset": { "id": "<the preset id the ask names>", "picked": true (only when the ask left the pick to you), "why": "<one line, only when picked>" }, "draft": true (only on the quick first pass), "layers": [{ "title": "…", "summary": "…", "kind": "mechanical" | "background" (optional), "files": ["src/a.ts", { "path": "src/b.ts", "note": "why this file is in this step", "highlight": ["12-18", "40"] }, "src/c.ts:12-40"], "decisions": [{ "text": "…", "detail": "…", "at": "src/a.ts:12-18" | ["src/a.ts:12-18", "test/a.test.ts:40"] }] (optional, at most five) }] } — a bare list of layers is accepted too, as layers following no preset',
 } as const
 
 /**
@@ -931,6 +941,23 @@ export function layersNudge(
     `split it into layers"). Post the layers only when asked: \`${CLI_COMMANDS.layers}\` — each layer ` +
     `${D.layers.what}; ${D.layers.summary}; ${D.layers.diagram}; ${D.layers.order}. ${D.layers.stance}. ` +
     `\`diffo help layers\` has the shape.`
+  )
+}
+
+/**
+ * Printed by `diffo` (open) when the open asked for layers itself (Settings →
+ * Layer a new review). In place of the guide nudge and the suggestion flag:
+ * the layers are the map, and the first poll carries the ask with the whole
+ * doctrine, so this line only says what is coming and that it comes first.
+ */
+export function layersAtOpenNote(mode: 'auto' | 'always' | 'request'): string {
+  return (
+    'the reviewer layers every review' +
+    (mode === 'auto' ? ' that reads better in order' : '') +
+    ', so your first poll hands you a layers ask, and the page opens on the Layers tab waiting ' +
+    'for it. Answer it before anything else, draft first, as the ask says' +
+    (mode === 'auto' ? ', or skip it out loud when the change needs no layers' : '') +
+    '. Post no guide comment: the layers are the map of the change.'
   )
 }
 
@@ -1651,11 +1678,15 @@ export function buildLayersRequestPrompt(
   const refresh = existing !== null && existing.length > 0
   const titles = refresh ? existing.map((l) => `"${l.title}"`).join(', ') : ''
   const D = doctrineFor(ctx.changeset, ctx.voiceSetting)
+  const atOpen = ask.kind === 'own' ? undefined : ask.atOpen
   return [
-    refresh
-      ? `The reviewer asked you to refresh the layers in \`${ctx.repo.name}\` (branch \`${ctx.repo.branch}\`): the code moved since you posted the layers, and files outside them have been gathering under "Since your review". Re-post the whole list as the change stands now.`
-      : `The reviewer asked for layers in \`${ctx.repo.name}\` (branch \`${ctx.repo.branch}\`): split the changeset into layers to read in order. The Layers tab reads "Layering…" until you post.`,
+    atOpen
+      ? `The review in \`${ctx.repo.name}\` (branch \`${ctx.repo.branch}\`) just opened, and the reviewer's settings ask for layers ${atOpen === 'always' ? 'on every review' : 'whenever they help'}: split the changeset into layers to read in order. The reviewer is looking at the Layers tab, which reads "Layering…" until you post — do this before anything else. The layers are the map of the change, so post no guide comment.`
+      : refresh
+        ? `The reviewer asked you to refresh the layers in \`${ctx.repo.name}\` (branch \`${ctx.repo.branch}\`): the code moved since you posted the layers, and files outside them have been gathering under "Since your review". Re-post the whole list as the change stands now.`
+        : `The reviewer asked for layers in \`${ctx.repo.name}\` (branch \`${ctx.repo.branch}\`): split the changeset into layers to read in order. The Layers tab reads "Layering…" until you post.`,
     '',
+    ...(atOpen === 'auto' ? [`Whether to layer: ${D.layers.skip}.`, ''] : []),
     ...prLines(ctx),
     ...(ctx.changeset ? [specLine(ctx.changeset), ''] : []),
     ...(refresh
@@ -1682,6 +1713,9 @@ export function buildLayersRequestPrompt(
     '',
     `Post it: \`${CLI_COMMANDS.layers}\` — ${D.layers.post} (\`${CLI_COMMANDS.layersStdin}\`). If the post is refused, tell the reviewer in chat; they are watching the Layers tab for it. Nothing else is owed for this item — no reply, no comment.`,
     '',
+    // A first split only: a refresh replaces layers the reviewer is reading,
+    // and a draft in their place would take the details away mid-read.
+    ...(refresh ? [] : [`Draft first: ${D.layers.draft}.`, '']),
     `Then run \`${CLI_COMMANDS.poll}\` again to keep listening (${POLL_STANCE}).`,
     '',
   ].join('\n')

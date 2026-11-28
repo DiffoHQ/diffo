@@ -1336,6 +1336,7 @@ export function ReadingPane({
   layer,
   overview = false,
   outline,
+  cover,
   ...handlers
 }: {
   files: FileChange[]
@@ -1354,6 +1355,9 @@ export function ReadingPane({
   /** Atop the Overview: the outline's steps to start from. The phone passes it,
    * where the Overview is the home screen and has no rail beside it. */
   outline?: ReactNode
+  /** In place of the files, while there is nothing to read in the order the
+   * reviewer chose yet: the layers are being written (LayeringOverview). */
+  cover?: ReactNode
 } & ReviewHandlers) {
   const [fileComposerFor, setFileComposerFor] = useState<string | null>(null)
   const [doneDismissed, setDoneDismissed] = useState(false)
@@ -1869,12 +1873,16 @@ export function ReadingPane({
         {/* Above even the changeset notes: the stale guide sits in there, and this
             banner is the reason it reads stale. */}
         {landed && !emptyChangeset && <ReviewLanded {...landed} shape="docked" />}
-        {overview && outline}
-        {changesetSection}
-        {pastSection}
-        {body}
+        {cover ?? (
+          <>
+            {overview && outline}
+            {changesetSection}
+            {pastSection}
+            {body}
+          </>
+        )}
       </div>
-      {scopeDone && !allHidden && !doneDismissed && done}
+      {!cover && scopeDone && !allHidden && !doneDismissed && done}
     </div>
   )
 }

@@ -947,6 +947,23 @@ describe('ReviewStore layers', () => {
     expect(store.get().layersSuggested).toEqual({ reason: 'again', preset: 'importance' })
   })
 
+  it('a skip and a draft survive a reload; layers answer the skip, a reset clears it', () => {
+    const root = tempRoot()
+    const store = makeStore(root)
+    expect(store.skipLayers('One small fix')).toBe(true)
+    expect(makeStore(root).get().layersSkipped).toEqual({ reason: 'One small fix' })
+    store.setLayers([{ title: 'A', files: ['a.ts'] }], { draft: true })
+    expect(store.get().layersSkipped).toBeUndefined()
+    expect(makeStore(root).get().layers?.draft).toBe(true)
+    expect(store.skipLayers('late')).toBe(false)
+    store.setLayers([{ title: 'A', files: ['a.ts'] }])
+    expect(makeStore(root).get().layers?.draft).toBeUndefined()
+    store.removeLayers()
+    store.skipLayers('again')
+    store.reset()
+    expect(store.get().layersSkipped).toBeUndefined()
+  })
+
   it('a preset the agent picked for a post is remembered as its suggestion', () => {
     const store = makeStore(tempRoot())
     store.suggestLayers('first thought', 'concept')

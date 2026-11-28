@@ -335,6 +335,60 @@ describe('reviewer agents in usage data', () => {
   })
 })
 
+describe('layers_at_open_changed from the settings route', () => {
+  it('reports a change of when new reviews are layered, and where it was made', async () => {
+    const root = tempRepo()
+    const dbDir = `${root}-db`
+    cleanups.push(() => rmSync(dbDir, { recursive: true, force: true }))
+    const db = new DiffoDb(join(dbDir, 'diffo.db'))
+    cleanups.push(() => db.close())
+    const { events, impl } = fakeFetch()
+    const telemetry = new Telemetry({
+      store: memoryStore(),
+      ids: memoryIds(),
+      env: {},
+      fetch: impl,
+    })
+    telemetry.acknowledge()
+    const settings = new Map<string, string>()
+    const app = createApp(
+      {
+        root,
+        spec: { kind: 'working-tree' },
+        clientDir: '/nope',
+        telemetry,
+        uiSettings: {
+          get: (key) => settings.get(key) ?? null,
+          set: (key, value) => void settings.set(key, value),
+        },
+      },
+      new ChangesetStore(root, { kind: 'working-tree' }),
+      new ReviewStore(root, db, { kind: 'working-tree' }),
+      new DeliveryQueue(),
+    )
+    await opened(app, { agent: 'claude' })
+    const put = (atOpen: string, atOpenFrom?: string) =>
+      app.request('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          layersPresets: { presets: [], disabled: [], default: 'agent', atOpen },
+          ...(atOpenFrom ? { atOpenFrom } : {}),
+        }),
+      })
+    expect((await put('request', 'waiting')).status).toBe(200)
+    // Saved again unchanged (the presets dialog saves the whole blob): nothing.
+    expect((await put('request')).status).toBe(200)
+    expect((await put('auto')).status).toBe(200)
+    await telemetry.flush()
+    const changes = events.filter((e) => e.event === 'layers_at_open_changed')
+    expect(changes.map((e) => e.properties)).toEqual([
+      expect.objectContaining({ from: 'auto', to: 'request', where: 'waiting' }),
+      expect.objectContaining({ from: 'request', to: 'auto', where: 'menu' }),
+    ])
+  })
+})
+
 describe('layers_requested from the request route', () => {
   it('reports one ask, whether the agent suggested it, and not the clicks that repeat it', async () => {
     const root = tempRepo()
@@ -375,5 +429,39 @@ describe('layers_requested from the request route', () => {
       note: false,
     })
     expect(JSON.stringify(events)).not.toContain('a flow worth')
+  })
+
+  it('tags the ask the open made with the setting it came from', async () => {
+    const root = tempRepo()
+    const dbDir = `${root}-db`
+    cleanups.push(() => rmSync(dbDir, { recursive: true, force: true }))
+    const db = new DiffoDb(join(dbDir, 'diffo.db'))
+    cleanups.push(() => db.close())
+    const { events, impl } = fakeFetch()
+    const telemetry = new Telemetry({
+      store: memoryStore(),
+      ids: memoryIds(),
+      env: {},
+      fetch: impl,
+    })
+    telemetry.acknowledge()
+    const app = createApp(
+      { root, spec: { kind: 'working-tree' }, clientDir: '/nope', telemetry },
+      new ChangesetStore(root, { kind: 'working-tree' }),
+      new ReviewStore(root, db, { kind: 'working-tree' }),
+      new DeliveryQueue(),
+    )
+    await opened(app, { agent: 'claude' })
+    const res = await app.request('/api/review/layers/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ atOpen: true }),
+    })
+    expect(res.status).toBe(200)
+    await telemetry.flush()
+    expect(events.at(-1)).toMatchObject({
+      event: 'layers_requested',
+      properties: { at_open: 'auto', preset: 'agent', refresh: false },
+    })
   })
 })
