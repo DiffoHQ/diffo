@@ -50,7 +50,18 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
   helper already exists here", "this caller breaks". It goes to your agent
   with the lines quoted and reads with the notes on the whole changeset; on a
   pull request it stays private, since GitHub takes comments on the diff alone.
-
+- **See where a change lands, as one picture.** An agent can now put a
+  **changeset map** in its guide or any reply, with one line instead of a
+  hand-drawn picture: one box per file, grouped by folder, sized by how much
+  changed, with a line on top that says which folders hold most of it. It is
+  drawn from the live diff, so it never goes stale. Click a box to open the
+  file. **Open** shows it large, where you can color the boxes by how each
+  file changed (new code, reworked, removed), by where you are in the review
+  (read, changed since your last review, waiting on you), or by the agent's
+  layers, and size them by
+  **Code** so a big stylesheet or lockfile stops crowding out a small change
+  to logic. Agents write it as a ```` ```changeset-map ```` fence, and are told
+  to use it when where the change lands matters.
 - **Review from your phone.** Below 640px wide, Diffo takes a phone shape
   instead of the desktop page squeezed down. It opens on a list: the layers'
   steps when there are layers, the files when there are not. A file's code

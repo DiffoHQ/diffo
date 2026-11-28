@@ -1,7 +1,61 @@
-import { memo, useEffect, useRef } from 'react'
+import { memo, type RefObject, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { renderArtifactsIn } from '../artifacts.js'
+import { MAP_FENCE, mapFenceColor } from '../changesetMap.js'
+import { useMapData } from '../mapContext.js'
+import type { MapColor } from '../mapPref.js'
 import { renderMarkdown, renderMarkdownDoc } from '../markdown.js'
 import { linkDiagramRefs, renderMermaidIn } from '../mermaid.js'
+import { MapCard } from './ChangesetMap.js'
+
+/** Where a ```changeset-map fence stood: an empty box the map card portals into. */
+interface MapSlot {
+  node: HTMLElement
+  key: string
+  color: MapColor | undefined
+}
+
+let slotIds = 0
+
+/** Turns each ```changeset-map fence into an empty slot, once, and returns every
+ * slot under `el`. The card itself is React (see `MapCard`): it draws the live
+ * review, so it cannot be built here the way an artifact's frame is. */
+function mapSlotsIn(el: HTMLElement): MapSlot[] {
+  for (const code of el.querySelectorAll<HTMLElement>(`pre > code.language-${MAP_FENCE}`)) {
+    const pre = code.parentElement!
+    const slot = document.createElement('div')
+    slot.className = 'cmap-slot'
+    slot.dataset.mapSlot = String(++slotIds)
+    const color = mapFenceColor(code.textContent ?? '')
+    if (color) slot.dataset.mapColor = color
+    pre.replaceWith(slot)
+  }
+  return [...el.querySelectorAll<HTMLElement>('.cmap-slot')].map((node) => ({
+    node,
+    key: node.dataset.mapSlot ?? '',
+    color: node.dataset.mapColor as MapColor | undefined,
+  }))
+}
+
+const sameSlots = (a: readonly MapSlot[], b: readonly MapSlot[]) =>
+  a.length === b.length && a.every((s, i) => s.node === b[i]!.node)
+
+/** The sanitised HTML, on its own so the map cards' state never re-renders it
+ * (see the note on `Markdown`). */
+const Html = memo(function Html({
+  html,
+  className,
+  bodyRef,
+}: {
+  html: string
+  className: string
+  bodyRef: RefObject<HTMLDivElement | null>
+}) {
+  return (
+    // biome-ignore lint/security/noDangerouslySetInnerHtml: renderMarkdown sanitises through DOMPurify
+    <div ref={bodyRef} className={className} dangerouslySetInnerHTML={{ __html: html }} />
+  )
+})
 
 /**
  * The one way comment text becomes DOM: sanitised markdown, then the mermaid
@@ -22,6 +76,10 @@ import { linkDiagramRefs, renderMermaidIn } from '../mermaid.js'
  * a reply box made every diagram in the card re-render and the page jump.
  * Bailing out here keeps the DOM untouched unless the text itself changed.
  * The same holds for artifact frames, which a re-apply would reload.
+ *
+ * A ```changeset-map fence becomes the map card, drawn from the live review —
+ * in anyone's text, since it runs nothing of the writer's. Not in a repo
+ * file's preview (`docPath`), and not outside a review, where it stays code.
  */
 export const Markdown = memo(function Markdown({
   text,
@@ -41,6 +99,8 @@ export const Markdown = memo(function Markdown({
 }) {
   const body = useRef<HTMLDivElement>(null)
   const html = docPath === undefined ? renderMarkdown(text) : renderMarkdownDoc(text, docPath)
+  const maps = useMapData() !== null && docPath === undefined
+  const [slots, setSlots] = useState<MapSlot[]>([])
   // biome-ignore lint/correctness/useExhaustiveDependencies: the pass re-runs when the rendered HTML changes — `text` is its input by proxy
   useEffect(() => {
     const el = body.current
@@ -49,6 +109,10 @@ export const Markdown = memo(function Markdown({
       // Only the agent's own text becomes pages. A fence anywhere else — a
       // repo README, a pull request's comments, the reviewer's own — stays code.
       if (artifactOwner) renderArtifactsIn(el, artifactOwner)
+      if (maps) {
+        const found = mapSlotsIn(el)
+        setSlots((had) => (sameSlots(had, found) ? had : found))
+      }
       await renderMermaidIn(el)
       if (paths) linkDiagramRefs(el, paths)
     }
@@ -62,9 +126,11 @@ export const Markdown = memo(function Markdown({
     })
     settle.observe(el, { childList: true, subtree: true })
     return () => settle.disconnect()
-  }, [html, paths, artifactOwner])
+  }, [html, paths, artifactOwner, maps])
   return (
-    // biome-ignore lint/security/noDangerouslySetInnerHtml: renderMarkdown sanitises through DOMPurify
-    <div ref={body} className={className} dangerouslySetInnerHTML={{ __html: html }} />
+    <>
+      <Html html={html} className={className} bodyRef={body} />
+      {slots.map((slot) => createPortal(<MapCard color={slot.color} />, slot.node, slot.key))}
+    </>
   )
 })

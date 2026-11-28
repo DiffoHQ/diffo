@@ -49,6 +49,7 @@ import { copyText } from './clipboard.js'
 import { AgentNotices } from './components/AgentNotices.js'
 import { AgentsPanel } from './components/AgentsPanel.js'
 import { ArtifactViewer } from './components/ArtifactViewer.js'
+import { ChangesetMap } from './components/ChangesetMap.js'
 import { ClearThreads } from './components/ClearThreads.js'
 import { CommandPalette } from './components/CommandPalette.js'
 import { CommitRail, commitProgress } from './components/CommitRail.js'
@@ -65,6 +66,7 @@ import { LayersEmpty, type LayersEmptyState } from './components/LayersEmpty.js'
 import { LayersPresets } from './components/LayersPresets.js'
 import { LeftPanel } from './components/LeftPanel.js'
 import { LivingMark } from './components/LivingMark.js'
+import { Modal } from './components/Modal.js'
 import { Monitor } from './components/Monitor.js'
 import { Nav, treeOrder } from './components/Nav.js'
 import { ViewMenuItems } from './components/PaneBar.js'
@@ -128,6 +130,8 @@ import {
   stepLayer,
 } from './layers.js'
 import { computeDelta, EMPTY_DELTA } from './liveDelta.js'
+import { MapContext, type MapData } from './mapContext.js'
+import { type MapColor, useMapColor, useMapSize } from './mapPref.js'
 import { timeAgo } from './markdown.js'
 import type { PaletteItem } from './palette.js'
 import { PhoneContext, usePhoneQuery } from './phone.js'
@@ -707,6 +711,13 @@ function Review() {
   const presetsPref = useLayersPresets()
   const [layersDialog, setLayersDialog] = useState(false)
   const [panel, setPanel] = useState<PanelTab>('files')
+  // The changeset map: a card in a comment, wherever an agent wrote a
+  // ```changeset-map fence, opening the large map in a dialog. How it
+  // is colored and sized is one choice, shared by every card and the dialog. A
+  // card that asked for a color opens the dialog in it, until a switch says otherwise.
+  const [mapColor, setMapColor] = useMapColor()
+  const [mapSize, setMapSize] = useMapSize()
+  const [mapOpen, setMapOpen] = useState<{ color?: MapColor | undefined } | null>(null)
   const [searchFocusTick, setSearchFocusTick] = useState(0)
   // The pull request under review, when there is one (see prMode.ts). Null is
   // the ordinary local review, and nothing below changes for it.
@@ -2629,8 +2640,31 @@ function Review() {
     return total === 0 ? 0 : (total - left) / total
   })()
   const railShut = phone ? !phoneNav : navHidden || focusMode
+  const mapData: MapData = {
+    files: allFiles,
+    viewed,
+    selectedPath,
+    changed: sinceLastReview.changed,
+    threads: fileThreads,
+    attention: fileAttention,
+    layers: resolvedLayers,
+    color: mapColor,
+    onColor: setMapColor,
+    size: mapSize,
+    onSize: setMapSize,
+    onPickFile: (path) => {
+      setMapOpen(null)
+      pickFile(path)
+    },
+    onPickStep: (index) => {
+      setMapOpen(null)
+      setPanel('layers')
+      goLayer(index)
+    },
+    onOpen: (color) => setMapOpen({ color }),
+  }
   return (
-    <ReviewContexts pr={pr} reviewers={reviewers} focus={threadFocus} phone={phone}>
+    <ReviewContexts pr={pr} reviewers={reviewers} focus={threadFocus} phone={phone} map={mapData}>
       <div className={`layout${phone ? ' layout-phone' : ''}`}>
         <Header
           starAsk={starAsk}
@@ -2970,6 +3004,18 @@ function Review() {
           )}
         </div>
         {phone && paneControls.layer && <PhoneLayerBar layer={paneControls.layer} />}
+        {mapOpen && (
+          <Modal title="Changeset map" wide className="cmap-modal" onClose={() => setMapOpen(null)}>
+            <ChangesetMap
+              {...mapData}
+              color={mapOpen.color ?? mapColor}
+              onColor={(color) => {
+                setMapOpen({})
+                setMapColor(color)
+              }}
+            />
+          </Modal>
+        )}
         {finishOpen &&
           (data.pr ? (
             <SubmitReview
@@ -3116,6 +3162,7 @@ function ReviewContexts({
   reviewers,
   focus,
   phone,
+  map,
   children,
 }: {
   pr: PrInfo | null
@@ -3123,13 +3170,17 @@ function ReviewContexts({
   focus: { id: string; n: number } | null
   /** The phone layout is on: cards, composers and threads take their phone form. */
   phone: boolean
+  /** What every ```changeset-map card in the review draws from. */
+  map: MapData
   children: ReactNode
 }) {
   return (
     <PrContext.Provider value={pr}>
       <ReviewersContext.Provider value={reviewers}>
         <ThreadFocusContext.Provider value={focus}>
-          <PhoneContext.Provider value={phone}>{children}</PhoneContext.Provider>
+          <PhoneContext.Provider value={phone}>
+            <MapContext.Provider value={map}>{children}</MapContext.Provider>
+          </PhoneContext.Provider>
         </ThreadFocusContext.Provider>
       </ReviewersContext.Provider>
     </PrContext.Provider>
