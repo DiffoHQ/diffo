@@ -9,6 +9,20 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ### Changed
 
+- **Settings is one window.** The gear opens a window with its sections down
+  the left: Appearance, Voice, Privacy, Layer a new review, Layers presets and
+  Reviewer agents. The four dialogs the old menu opened are its sections now,
+  with everything they had; the Layers tab, the voice chip and *Edit agents
+  and sets* open the same window on their section. Shortcuts and Star on
+  GitHub sit at the foot of the list. On a phone the gear is still a menu,
+  with Settings as its last item.
+- **The header never overlaps itself.** On a narrow window its pieces shorten
+  and then step aside in order of importance, instead of sliding under each
+  other. It also holds less: the layer's name and the layer pager are gone
+  (the Layers tab and `[` `]` do that), the tools sit together on the right,
+  and Add reviewer is an empty seat beside the reviewers.
+- **The selected layer is easier to spot** in the Layers list, and the
+  sidebar's tabs drop their counts when the sidebar is narrow.
 - **The agent keeps listening while it works.** A poll used to mean two things:
   *I am listening* and *I am done with the last batch*. So an agent could not
   listen while it worked, your next comment waited for the whole batch, and a

@@ -77,6 +77,20 @@ describe('the typed-filter chip', () => {
   })
 })
 
+describe('docked in two parts', () => {
+  it('progress is everything but the View menu; view is the View menu alone', () => {
+    const { container, unmount } = render(bar({ docked: 'progress' }))
+    expect(container.querySelector('.pane-left')).toBeTruthy()
+    expect(container.querySelector('.prog-track')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'View options' })).toBeNull()
+    unmount()
+    const { container: c2 } = render(bar({ docked: 'view' }))
+    expect(screen.getByRole('button', { name: 'View options' })).toBeTruthy()
+    expect(c2.querySelector('.pane-left')).toBeNull()
+    expect(c2.querySelector('.prog-track')).toBeNull()
+  })
+})
+
 describe('the layer pager', () => {
   const layer = (over: Partial<NonNullable<Parameters<typeof PaneBar>[0]['layer']>> = {}) => ({
     text: 'layer 3 / 6 · 3 files · 2 left',
@@ -121,6 +135,17 @@ describe('the layer pager', () => {
     expect(l.next!.onGo).toHaveBeenCalled()
   })
 
+  it('docked in the top bar, the layer line and the pager are left out; the track stays', () => {
+    const { container } = render(bar({ layer: layer(), docked: true }))
+    expect(container.querySelector('.pane-left')).toBeNull()
+    const track = container.querySelector<HTMLElement>('.prog-track')!
+    expect(track.querySelector('i')?.style.width).toBe('40%')
+    expect(track.getAttribute('title')).toBe('1 of 3 files in this layer marked reviewed')
+    expect(screen.queryByLabelText(/Previous layer/)).toBeNull()
+    expect(screen.queryByLabelText(/Next layer/)).toBeNull()
+    expect(container.querySelector('.ch-pager')).toBeNull()
+  })
+
   it('the ends of the outline drop the button that has nowhere to go', () => {
     const { container, unmount } = render(bar({ layer: layer({ prev: null }) }))
     expect(screen.queryByLabelText(/Previous layer/)).toBeNull()
@@ -147,6 +172,18 @@ describe('the layer pager', () => {
     )
     expect(container.querySelector('.pane-left')?.textContent).toBe('overview · the guide')
     expect(container.querySelector('.prog-track')).toBeNull()
+  })
+
+  it('docked in the top bar, the Overview says nothing: the page is the Overview', () => {
+    const { container } = render(
+      bar({
+        docked: true,
+        layer: layer({ text: 'overview · the guide', progress: null, prev: null }),
+      }),
+    )
+    expect(container.querySelector('.pane-left')).toBeNull()
+    expect(container.querySelector('.prog-track')).toBeNull()
+    expect(screen.getByRole('button', { name: /view/i })).toBeTruthy()
   })
 
   it('an unstarted layer keeps its empty track — the words beside it say why', () => {

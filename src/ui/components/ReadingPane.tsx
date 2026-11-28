@@ -46,7 +46,7 @@ export function ControlsBar({
   docked = false,
 }: {
   controls: PaneControls
-  docked?: boolean
+  docked?: boolean | 'progress' | 'view'
 }) {
   return (
     <PaneBar

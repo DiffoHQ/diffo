@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { DEFAULT_VOICE, normalizeVoice, VOICE_MAX } from '../../shared/voice.js'
-import { Modal } from './Modal.js'
+import { Modal, useEmbedded } from './Modal.js'
 
 /**
  * Settings → Voice: the standing instructions an agent reads before it drafts
  * a PR comment in the reviewer's name. The textarea shows the text the agent
  * will see, default included, so editing starts from something rather than a
  * blank. Save waits for the server (the one reader) before closing; Reset puts
- * the default back as text, saved like any other edit.
+ * the default back as text, saved like any other edit. As a section of the
+ * Settings window there is nothing to close: Save says "Saved" and stays.
  */
 export function Voice({
   voice,
@@ -23,6 +24,8 @@ export function Voice({
   const [text, setText] = useState(voice ?? DEFAULT_VOICE)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const embedded = useEmbedded()
   const trimmed = text.trim()
   // What this text means once saved: the default, or a voice of their own.
   const isDefault = trimmed === '' || trimmed === DEFAULT_VOICE
@@ -34,8 +37,9 @@ export function Voice({
     setFailed(false)
     const ok = await onSave(isDefault ? null : normalizeVoice(trimmed))
     setSaving(false)
-    if (ok) onClose()
-    else setFailed(true)
+    if (!ok) setFailed(true)
+    else if (embedded) setSaved(true)
+    else onClose()
   }
   const footer = (
     <>
@@ -59,7 +63,9 @@ export function Voice({
       <span className={`voice-count${over ? ' voice-count-over' : ''}`} aria-live="polite">
         {failed
           ? 'Could not save; is the review server still running?'
-          : `${trimmed.length} / ${VOICE_MAX}`}
+          : saved && unchanged
+            ? 'Saved'
+            : `${trimmed.length} / ${VOICE_MAX}`}
       </span>
     </>
   )

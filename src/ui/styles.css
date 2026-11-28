@@ -353,13 +353,45 @@ body {
 /* ---------- header: one bar ---------- */
 
 .top {
+  --top-gap: var(--s-6);
+  /* Who gives way first when the row is short. A flex row shares a squeeze by
+     weight, and a text piece that loses even a sliver shows an ellipsis, so
+     the steps are far enough apart that each piece is spent before the next
+     one starts: the repo name, then the bar's words, then the agent's label,
+     and the two sides of the comparison last. */
+  --yield-1: 1e18;
+  --yield-2: 1e12;
+  --yield-3: 1e6;
   display: flex;
   align-items: center;
-  gap: var(--s-6);
+  gap: var(--top-gap);
   height: 48px;
   flex-shrink: 0;
   padding: 0 var(--s-6);
   white-space: nowrap;
+}
+
+/* Nothing in the bar may draw over its neighbour. So every item is one of two
+   kinds: rigid (a control keeps its size) or one that clips its own text as it
+   narrows. A group whose pieces differ (the comparison, the docked pane bar)
+   has no box of its own, because a box can be squeezed narrower than the rigid
+   pieces inside it, and they spill over whatever comes next. When the rigid
+   ones stop fitting, the queries below take pieces out, least needed first. */
+.top > .btn,
+.top > .hdr-settings {
+  flex: none;
+}
+
+/* The tools that act on the page being read (View, the explorer, the jump)
+   sit as one group, closer than the bar's own gap. */
+.top-tool {
+  margin-left: calc(var(--s-0) - var(--top-gap));
+}
+
+/* The agents are one group too: the reviewers sit close to the agent's chip. */
+.top > .presence + .stack,
+.top > .monitor-anchor + .stack {
+  margin-left: calc(var(--s-3) - var(--top-gap));
 }
 
 /* The sidebar's switch, pulled in so it sits over the sidebar's own edge. */
@@ -660,18 +692,35 @@ body {
 }
 
 .cmp {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+  /* No box: its pieces are the bar's own items, a tighter gap apart. */
+  display: contents;
   font-size: var(--t-125);
   color: var(--ink-2);
-  flex-shrink: 0;
+}
+
+.cmp > * + * {
+  margin-left: calc(7px - var(--top-gap));
+}
+
+.cmp .repo {
+  flex: 0 var(--yield-1) auto;
+  /* Never to nothing: the dot after it would be left leading the line. */
+  min-width: 4ch;
+}
+
+.cmp-dot,
+.cmp-arrow {
+  flex: none;
 }
 
 .cmp-side {
   font-family: var(--mono);
   font-size: var(--t-12);
   color: var(--ink);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cmp-side-base {
@@ -724,9 +773,12 @@ body {
   color: var(--del);
 }
 
+/* The bar as the window narrows. Above each step the flexible pieces absorb
+   the squeeze (the bar's words, the comparison, the chip's label); each step
+   takes out what the rigid ones no longer leave room for. */
 @media (max-width: 1080px) {
   .top {
-    gap: var(--s-5);
+    --top-gap: var(--s-5);
   }
 
   /* The agent's live activity gives way to the title and the bar. */
@@ -737,12 +789,36 @@ body {
   .cmp-n {
     display: none;
   }
+
+  /* From here the comparison would cost the bar its words. */
+  .cmp {
+    display: none;
+  }
 }
 
-@media (max-width: 900px) {
-  .cmp,
-  .repo {
+/* The chip is its face, as on a phone; the reviewers' faces wait in their
+   sidebar, a click on its switch away. */
+@media (max-width: 940px) {
+  .top .presence-label,
+  .top .presence-cta,
+  .top .stack-faces,
+  .pr-chips > .chip {
     display: none;
+  }
+}
+
+/* The narrowest desktop bar: the mark without its word, progress without the
+   line counts. */
+@media (max-width: 820px) {
+  .top .wordmark,
+  .top .pane-size {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .top {
+    --top-gap: var(--s-3);
   }
 }
 
@@ -990,9 +1066,10 @@ body {
 }
 
 .tab {
-  flex: 1;
-  /* Three tabs must fit a 200px rail: each shrinks and clips before the strip
-     overflows. */
+  /* Each tab is as wide as its own word and shares what is left over, so a
+     short word's spare room goes to a long one. Three tabs must fit a 200px
+     rail: each shrinks and clips before the strip overflows. */
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1036,6 +1113,14 @@ body {
 
 .tab[aria-selected="true"] .tab-n {
   color: var(--ink-2);
+}
+
+/* A narrow rail has room for the three words or for their counts, not both:
+   the words stay, and each list says its own count once it is open. */
+@container (width < 244px) {
+  .tab-n {
+    display: none;
+  }
 }
 
 .tab-dot {
@@ -1896,35 +1981,35 @@ body {
   border-bottom: 1px solid var(--hair);
 }
 
-/* Docked in the shell's top bar: no lid of its own, and it gives way before
-   the comparison beside it does. */
+/* Docked in the shell's top bar: no box of its own (see .top). Its pieces
+   keep the pane bar's own tighter gap. */
 .pane-bar-top {
-  position: static;
-  flex: 0 1 auto;
-  min-width: 0;
-  height: auto;
-  padding: 0;
-  background: none;
-  border: 0;
+  display: contents;
 }
 
+.pane-bar-top > * + * {
+  margin-left: calc(var(--s-3) - var(--top-gap));
+}
+
+.pane-bar-top > .menu,
+.pane-bar-top > .pane-q {
+  flex: none;
+}
+
+/* The words give way once the repo name has. */
 .pane-bar-top .pane-left,
 .pane-bar-top .pane-at {
+  flex: 0 var(--yield-2) auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Docked, the pager is two arrows: the titles are in their tooltips and in
-   the plan beside the page. */
 /* Squeezed, the progress keeps enough length to still read as a bar. */
 .pane-bar-top .prog-track-pane {
+  flex: 0 var(--yield-1) auto;
   min-width: 40px;
-}
-
-.pane-bar-top .ch-pager-t,
-.pane-bar-top .ch-pager .kbd {
-  display: none;
 }
 
 .pane-view {
@@ -6592,6 +6677,9 @@ select.input {
   color: var(--ink-2);
   white-space: nowrap;
   overflow: hidden;
+  /* In a tight bar the label shortens, down to the face and no further. */
+  flex: 0 var(--yield-3, 1) auto;
+  min-width: calc(18px + var(--s-3) + var(--s-4) + 2px);
   transition:
     background-color var(--dur-move) var(--ease-out),
     border-color var(--dur-move) var(--ease-out),
@@ -6603,6 +6691,7 @@ select.input {
 .presence-label {
   position: relative;
   max-width: 34ch;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -8573,6 +8662,13 @@ button.sym-def:focus-visible .sym-pv-open {
   color: var(--ink);
 }
 
+/* The layer being read: the accent's wash and its bar down the leading edge,
+   so it is told apart from a row the pointer is merely over. */
+.row-layer[aria-current="true"] {
+  background: var(--acc-wash);
+  box-shadow: inset 3px 0 0 var(--acc);
+}
+
 .row-layer[aria-current="true"] .row-base {
   font-weight: 600;
 }
@@ -9648,8 +9744,14 @@ button.sym-def:focus-visible .sym-pv-open {
   display: inline-flex;
   align-items: center;
   gap: var(--s-3);
-  min-width: 0;
+  /* Down to the mark and the number, never past them: the row cannot clip
+     itself, because the card opens out of it. */
+  min-width: 5.5em;
   flex: 0 1 auto;
+}
+
+.pr-chips > .chip {
+  flex: none;
 }
 
 .pr-title {
@@ -9657,6 +9759,7 @@ button.sym-def:focus-visible .sym-pv-open {
   align-items: center;
   gap: 5px;
   min-width: 0;
+  overflow: hidden;
   padding: 3px 6px;
   margin: 0 -6px;
   border: 0;
@@ -9679,6 +9782,7 @@ button.sym-def:focus-visible .sym-pv-open {
 }
 
 .pr-number {
+  flex: none;
   color: var(--ink-3);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -11026,6 +11130,16 @@ button.sym-def:focus-visible .sym-pv-open {
 .star-floor {
   position: relative;
   align-self: stretch;
+  container: star-floor / inline-size;
+}
+
+/* A stretch too short to hold the ask leaves it out: it would otherwise sit
+   over the bar's own controls. Critter.tsx's ASK_ROOM is the same rule for
+   the floor the critter walks. */
+@container star-floor (width < 250px) {
+  .star-bubble {
+    display: none;
+  }
 }
 
 .star-floor .star-bubble {
@@ -11945,6 +12059,310 @@ span.elsewhere-go {
 /* Under its own label, the trailing row reads as a row, not as a second label. */
 .rail-scroll .row-layer-since .row-base {
   color: var(--ink);
+}
+
+/* ---------- the Settings window ----------
+   One dialog for every setting: the sections down the left, the one in view
+   on the right. A section is a dialog drawn in place (.modal-embed): its own
+   head, body and foot, filling the pane. The window has no head of its own,
+   so the one title on screen is the section's; the X sits in its corner. */
+.modal.set-modal {
+  position: relative;
+  width: min(1000px, 100%);
+  height: min(820px, 100%);
+}
+
+.modal-x {
+  position: absolute;
+  top: 13px;
+  right: var(--s-5);
+  z-index: 1;
+}
+
+.set-name {
+  flex: none;
+  padding: var(--s-3) var(--s-3) 0;
+  font-size: var(--t-15);
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+
+.set-modal > .modal-body {
+  flex: 1;
+  flex-direction: row;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.set-nav {
+  flex: none;
+  width: 196px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-3) var(--s-4);
+  border-right: 1px solid var(--hair);
+  overflow-y: auto;
+}
+
+.set-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: none;
+}
+
+.set-group .lp-cap {
+  padding-bottom: var(--s-1);
+}
+
+.set-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex: none;
+  height: 30px;
+  padding: 0 var(--s-3);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  font: inherit;
+  font-size: var(--t-13);
+  color: var(--ink-2);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.set-item:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+
+.set-item[aria-current="page"] {
+  background: var(--fill-2);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.set-item:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: -1px;
+}
+
+.set-item .kbd {
+  margin-left: auto;
+}
+
+/* Shortcuts and the star are ways out, not settings: at the foot of the list. */
+.set-nav-foot {
+  margin-top: auto;
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--hair);
+}
+
+.set-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.set-pane > .modal-embed {
+  flex: 1;
+  min-height: 0;
+  width: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The section's title shares its row with the window's X. */
+.set-pane > .modal-embed > .modal-head {
+  padding-right: 52px;
+}
+
+.set-pane > .modal-embed > .modal-body {
+  flex: 1;
+}
+
+/* A manager in the window (presets, reviewer agents): its list and what the
+   list opened fill the height left and scroll each on their own, so a long
+   library never carries the detail off, and neither is cut short. */
+.set-pane .lp-grid {
+  flex: 1 1 0;
+  min-height: 240px;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.set-pane .lp-grid > .lp-side,
+.set-pane .lp-grid > .lp-detail {
+  position: static;
+  align-self: stretch;
+  max-height: none;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hair) transparent;
+}
+
+/* One choice among a few, each with a line on what it means. */
+.set-choices {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hair);
+  border-radius: var(--s-3);
+  overflow: hidden;
+}
+
+.set-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-4);
+  padding: var(--s-5);
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.set-choice + .set-choice {
+  border-top: 1px solid var(--hair);
+}
+
+.set-choice:hover {
+  background: var(--fill);
+}
+
+.set-choice[aria-checked="true"] {
+  background: var(--acc-wash);
+}
+
+.set-choice:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+}
+
+.set-radio {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 50%;
+}
+
+.set-choice[aria-checked="true"] .set-radio {
+  border: 4.5px solid var(--acc);
+}
+
+.set-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-6);
+  padding: var(--s-5) 0;
+}
+
+.set-row + .set-row {
+  border-top: 1px solid var(--hair);
+}
+
+.set-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-0);
+  min-width: 0;
+}
+
+.set-row-name {
+  font-weight: 600;
+}
+
+.set-row-note {
+  font-size: var(--t-12);
+  color: var(--ink-3);
+}
+
+.set-seg {
+  margin: 0;
+}
+
+.set-seg .src-chip {
+  flex: none;
+  height: 24px;
+  padding: 0 var(--s-4);
+}
+
+/* A switch on its own at the end of a row: the track is the control. */
+.pane-sw.set-sw {
+  height: 24px;
+  padding: 0 var(--s-2);
+  background: none;
+}
+
+.pane-sw.set-sw .pane-track {
+  display: block;
+  flex-basis: 28px;
+  width: 28px;
+  height: 16px;
+  border-radius: 8px;
+}
+
+.pane-sw.set-sw .pane-track i {
+  width: 12px;
+  height: 12px;
+}
+
+.pane-sw-on.set-sw .pane-track i {
+  transform: translateX(12px);
+}
+
+/* Too narrow for two columns: the sections become a row across the top. */
+@media (max-width: 760px) {
+  .set-modal > .modal-body {
+    flex-direction: column;
+  }
+
+  .set-nav {
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--s-1);
+    padding: var(--s-2) var(--s-3);
+    border-right: 0;
+    border-bottom: 1px solid var(--hair);
+    overflow: auto hidden;
+  }
+
+  .set-group {
+    flex-direction: row;
+  }
+
+  .set-name,
+  .set-group .lp-cap,
+  .set-item .kbd {
+    display: none;
+  }
+
+  .set-nav-foot {
+    margin: 0 0 0 auto;
+    padding: 0;
+    border-top: 0;
+  }
+
+  .set-row {
+    flex-wrap: wrap;
+  }
 }
 
 /* ---------- Settings → Layers: the presets dialog ----------
@@ -13438,15 +13856,15 @@ button.stack-face:focus-visible,
 .stack-add {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-width: 24px;
+  /* Wide enough to clear the badge, which hangs off the face's corner. */
+  gap: var(--s-3);
   height: 24px;
-  padding: 0 5px;
-  border: 1px dashed var(--ink-3);
-  border-radius: 12px;
+  padding: 0 var(--s-1) 0 0;
+  border: 0;
+  border-radius: var(--r-sm);
   background: none;
-  font-size: var(--t-11);
+  font: inherit;
+  font-size: var(--t-12);
   font-weight: 500;
   color: var(--ink-2);
   cursor: pointer;
@@ -13454,23 +13872,45 @@ button.stack-face:focus-visible,
 
 .stack-add:hover {
   color: var(--ink);
-  border: 1px solid var(--ink);
 }
 
-/* Before any reviewer: the same dashed button, with its word. */
-.stack-add-labeled {
-  gap: 5px;
-  padding: 0 var(--s-3) 0 var(--s-2);
-  font-size: var(--t-12);
+/* The add button's mark is an empty seat: one more face of the reviewers'
+   size, grey because nobody sits in it, with a plus where theirs carry their
+   status. It is the stack's own shape, so it needs no frame of its own. */
+.stack-add-face .face {
+  --face-cut: var(--canvas);
+  color: var(--ink-3);
+  opacity: 0.7;
+  transition: opacity var(--dur) var(--ease-out);
 }
 
-.stack-add-suggested {
-  padding: 0 var(--s-3) 0 var(--s-2);
-  border-color: var(--attn-line);
+.stack-add:hover .stack-add-face .face {
+  opacity: 1;
+}
+
+.stack-add-badge {
+  color: var(--ink);
+}
+
+.stack-add-badge .icon {
+  width: 10px;
+  height: 10px;
+}
+
+/* The agent's suggestion: the same seat, in the attention colour. */
+.stack-add-suggested,
+.stack-add-suggested:hover {
   color: var(--attn);
 }
 
-@media (max-width: 860px) {
+.stack-add-suggested .stack-add-face .face,
+.stack-add-suggested .stack-add-badge {
+  color: var(--attn);
+  opacity: 1;
+}
+
+/* The word goes before the comparison has to shorten much. */
+@media (max-width: 1280px) {
   .stack-add-word {
     display: none;
   }
@@ -15398,19 +15838,15 @@ button.agents-row-open {
   animation: lo-rise 220ms ease-out both;
 }
 
-/* With the reviewer-agents switch after it, the menu and its callout reach
-   past that switch to the bar's right edge (its 24px and the bar's 16px gap),
-   so they open against the side of the screen rather than short of it. */
-.hdr-settings:has(+ .top-agents) .menu-panel {
-  right: calc(-1 * (24px + var(--s-6)));
-}
-
+/* With the reviewer-agents switch after it, the callout reaches past that
+   switch to the bar's right edge (its 24px and the bar's gap), so it opens
+   against the side of the screen rather than short of it. */
 .hdr-settings:has(+ .top-agents) .settings-callout {
-  right: calc(-6px - 24px - var(--s-6));
+  right: calc(-6px - 24px - var(--top-gap));
 }
 
 .hdr-settings:has(+ .top-agents) .settings-callout::before {
-  right: calc(15px + 24px + var(--s-6));
+  right: calc(15px + 24px + var(--top-gap));
 }
 
 /* The point, under the button's centre. */
