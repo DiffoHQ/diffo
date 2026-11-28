@@ -232,6 +232,70 @@ describe('review_finished from the finish route', () => {
     expect(JSON.stringify(events)).not.toContain(root)
     // No reviewer agents: no reviewer counts at all.
     expect(events[1]!.properties).not.toHaveProperty('reviewer_agents')
+    // Nor any explorer counts when the explorer was never used.
+    expect(events[1]!.properties).not.toHaveProperty('explorer')
+  })
+
+  it('counts how the file explorer was used, in fixed words, and starts over after', async () => {
+    const root = tempRepo()
+    writeFileSync(join(root, 'util.ts'), 'export const helper = 1\n')
+    git(root, 'add', 'util.ts')
+    git(root, 'commit', '-m', 'util')
+    const dbDir = `${root}-db`
+    cleanups.push(() => rmSync(dbDir, { recursive: true, force: true }))
+    const db = new DiffoDb(join(dbDir, 'diffo.db'))
+    cleanups.push(() => db.close())
+    const store = new ChangesetStore(root, { kind: 'working-tree' })
+    const review = new ReviewStore(root, db, { kind: 'working-tree' })
+    const { events, impl } = fakeFetch()
+    const telemetry = new Telemetry({
+      store: memoryStore(),
+      ids: memoryIds(),
+      env: {},
+      fetch: impl,
+    })
+    telemetry.acknowledge()
+    const app = createApp(
+      { root, spec: { kind: 'working-tree' }, clientDir: '/nope', telemetry },
+      store,
+      review,
+      new DeliveryQueue(),
+    )
+    await opened(app, { agent: 'claude' })
+    const post = (path: string, body: unknown) =>
+      app.request(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    for (const from of ['file', 'definition', 'file']) {
+      expect((await post('/api/telemetry/explorer', { from })).status).toBe(200)
+    }
+    await post('/api/telemetry/explorer', { definition: true })
+    await post('/api/telemetry/explorer', { definition: true })
+    // Anything but a known way in is refused — no free text reaches usage data.
+    expect((await post('/api/telemetry/explorer', { from: 'src/secret.ts' })).status).toBe(400)
+    expect((await post('/api/telemetry/explorer', { from: 7 })).status).toBe(400)
+    await post('/api/review/threads', {
+      anchor: { kind: 'line', path: 'util.ts', line: 1 },
+      text: 'reuse helper',
+    })
+
+    await post('/api/review/finish', { coverage: { read: 'all' } })
+    await telemetry.flush()
+    expect(events.at(-1)!.properties).toMatchObject({
+      explorer: 3,
+      explorer_from: 'definition,file',
+      definitions: 2,
+      outside_comments: 1,
+    })
+    expect(JSON.stringify(events)).not.toContain('util.ts')
+
+    // The next review starts counting from zero.
+    await opened(app, { agent: 'claude' })
+    await post('/api/review/finish', { coverage: { read: 'all' } })
+    await telemetry.flush()
+    expect(events.at(-1)!.properties).not.toHaveProperty('explorer')
   })
 })
 

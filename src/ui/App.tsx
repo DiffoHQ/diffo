@@ -53,6 +53,7 @@ import { ChangesetMap } from './components/ChangesetMap.js'
 import { ClearThreads } from './components/ClearThreads.js'
 import { CommandPalette } from './components/CommandPalette.js'
 import { CommitRail, commitProgress } from './components/CommitRail.js'
+import { Explorer } from './components/Explorer.js'
 import { FinishReview } from './components/FinishReview.js'
 import { Header } from './components/Header.js'
 import { Icon, IconSprite } from './components/Icon.js'
@@ -92,6 +93,18 @@ import { ThreadRail } from './components/ThreadRail.js'
 import { type ReviewActions, ThreadFocusContext } from './components/Threads.js'
 import { Voice } from './components/Voice.js'
 import { useCritter } from './critterPref.js'
+import {
+  closeTab,
+  currentOf,
+  EMPTY_EXPLORER,
+  type ExplorerState,
+  type ExploreTarget,
+  formatHash,
+  goBack,
+  goForward,
+  openTarget,
+  parseHash,
+} from './explorer.js'
 import { expandMarks, fileMarks, isFileViewed } from './fileMarks.js'
 import { fileAnchor, glideTo } from './hooks.js'
 import { actionForKey, isTypingTarget } from './keyboard.js'
@@ -129,7 +142,8 @@ import { partitionForCommit, partitionThreads, threadsByFile } from './reviewPla
 import { notifyRolesChanged } from './rolesPref.js'
 import { computeSinceLastReview } from './sinceLastReview.js'
 import { useStarNudge } from './starNudge.js'
-import { useTelemetry } from './telemetry.js'
+import { inDiff, useRepoFiles } from './symbols.js'
+import { type ExplorerFrom, noteExplorer, useTelemetry } from './telemetry.js'
 import { useTheme } from './theme.js'
 import {
   agentActivity,
@@ -192,12 +206,38 @@ function flashLanding(node: Element): void {
 }
 
 const EMPTY_FILES: FileChange[] = []
+
+/** Quick open's reach past the changeset: every other file in the repo, opened
+ * read-only in the file explorer. The changed ones are already under Files. */
+function repoPaletteItems(
+  repo: readonly string[] | undefined,
+  changed: readonly FileChange[],
+  explore: (t: ExploreTarget, from: ExplorerFrom) => void,
+): PaletteItem[] {
+  if (!repo) return []
+  const inChange = new Set(changed.map((f) => f.path))
+  return repo
+    .filter((path) => !inChange.has(path))
+    .map((path) => {
+      const cut = path.lastIndexOf('/')
+      return {
+        id: `r:${path}`,
+        group: 'Repository' as const,
+        label: path.slice(cut + 1),
+        ...(cut === -1 ? {} : { hint: path.slice(0, cut) }),
+        run: () =>
+          explore({ path, side: 'head', rev: null, line: null, definition: null }, 'palette'),
+      }
+    })
+}
 const EMPTY_COMMITS: CommitInfo[] = []
 
 function useLiveUpdates(): {
   presence: Presence
   reason: PresenceReason
   since: number | null
+  /** A poll is attached right now, whatever the agent is doing. */
+  listening: boolean
   workingOn: ReadonlySet<string>
   queuedOn: ReadonlyMap<string, number>
   answeredOn: ReadonlySet<string>
@@ -220,6 +260,7 @@ function useLiveUpdates(): {
   const [layersRequest, setLayersRequest] = useState<LayersRequest>(null)
   const [reason, setReason] = useState<PresenceReason>('no-agent')
   const [since, setSince] = useState<number | null>(null)
+  const [listening, setListening] = useState(false)
   const [workingOn, setWorkingOn] = useState<ReadonlySet<string>>(NO_THREADS)
   const [queuedOn, setQueuedOn] = useState<ReadonlyMap<string, number>>(NO_QUEUE)
   const [answeredOn, setAnsweredOn] = useState<ReadonlySet<string>>(NO_THREADS)
@@ -269,6 +310,7 @@ function useLiveUpdates(): {
           state: Presence
           reason?: PresenceReason
           since?: number
+          listening?: boolean
           workingOn?: string[]
           queued?: string[]
           answered?: string[]
@@ -286,6 +328,7 @@ function useLiveUpdates(): {
           )
           if (detail.reason) setReason(detail.reason)
           setSince(typeof detail.since === 'number' ? detail.since : null)
+          setListening(detail.listening === true)
           setWorkingOn(
             state === 'working' && Array.isArray(detail.workingOn)
               ? new Set(detail.workingOn.filter((id) => typeof id === 'string'))
@@ -334,6 +377,7 @@ function useLiveUpdates(): {
     presence,
     reason,
     since,
+    listening,
     workingOn,
     queuedOn,
     answeredOn,
@@ -411,6 +455,7 @@ function Review() {
     presence,
     reason: presenceReason,
     since: presenceSince,
+    listening: agentListening,
     workingOn,
     queuedOn,
     answeredOn,
@@ -555,6 +600,91 @@ function Review() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  // The file explorer: any file, read-only, over the review. null is closed. A
+  // `#explore=path:line` URL opens it on load, and its tabs and trail outlive
+  // closing it, so reopening — from the header or a jump — finds them again.
+  const [explorer, setExplorer] = useState<ExplorerState | null>(() => {
+    const t = parseHash(window.location.hash)
+    return t ? openTarget(null, t) : null
+  })
+  const lastExplorer = useRef<ExplorerState>(EMPTY_EXPLORER)
+  /** Read by the review's single-key shortcuts: the review is hidden while
+   * the explorer is up, so `v`, `c`, `?` and friends must not act on it. */
+  const explorerOpen = useRef(false)
+  explorerOpen.current = explorer !== null
+  useEffect(() => {
+    if (explorer) lastExplorer.current = explorer
+    // However it closed (Escape, ⌘⇧E, Open in diff), Go to file closes with it.
+    else setFileSearch(false)
+  }, [explorer])
+  // Usage data: an open counts once, by the way in that opened it — moving
+  // around inside the explorer is not opening it.
+  const noteOpen = useCallback((from: ExplorerFrom) => {
+    if (!explorerOpen.current) noteExplorer({ from })
+  }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, for a link the page loaded on
+  useEffect(() => {
+    if (explorer) noteExplorer({ from: 'link' })
+  }, [])
+  const explore = useCallback(
+    (t: ExploreTarget, from: ExplorerFrom) => {
+      noteOpen(from)
+      setExplorer((e) => openTarget(e ?? lastExplorer.current, t))
+    },
+    [noteOpen],
+  )
+  const toggleExplorer = useCallback(
+    (from: ExplorerFrom) => {
+      noteOpen(from)
+      setExplorer((e) => (e ? null : lastExplorer.current))
+    },
+    [noteOpen],
+  )
+  // Go to file (⌘P), over the explorer.
+  const [fileSearch, setFileSearch] = useState(false)
+  // ⌘⇧E / Ctrl-Shift-E toggles the explorer; ⌘P / Ctrl-P finds a file (the
+  // explorer takes ⌘P itself while it is open).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = (e.metaKey || e.ctrlKey) && !e.altKey
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'e') {
+        e.preventDefault()
+        toggleExplorer('shortcut')
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault()
+        noteOpen('search')
+        setExplorer((x) => x ?? lastExplorer.current)
+        setFileSearch(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [toggleExplorer, noteOpen])
+  // The URL follows the explorer, so a reload or a pasted link comes back to the
+  // same line. Head side only: a link is for the code as it is.
+  useEffect(() => {
+    const current = explorer ? currentOf(explorer) : null
+    const want =
+      current && current.side === 'head' && current.rev === null ? formatHash(current) : ''
+    const ours = parseHash(window.location.hash) !== null
+    if (want === window.location.hash || (!want && !ours)) return
+    window.history.replaceState(
+      window.history.state,
+      '',
+      want || window.location.pathname + window.location.search,
+    )
+  }, [explorer])
+  // Quick open lists every file in the repo, not only the changed ones.
+  const repoFiles = useRepoFiles(paletteOpen)
+  // Built once per listing, not on every render while the palette is up: a big
+  // repo is tens of thousands of rows.
+  const repoItems = useMemo(
+    () =>
+      paletteOpen
+        ? repoPaletteItems(repoFiles.data?.files, data?.files ?? EMPTY_FILES, explore)
+        : [],
+    [paletteOpen, repoFiles.data, data?.files, explore],
+  )
   const [inviteOpen, setInviteOpen] = useState(false)
   // The agents panel on the right: open, and on which reviewer.
   // Each ask is numbered: the sidebar opens afresh on it, so clicking the face
@@ -1070,6 +1200,17 @@ function Review() {
     }),
     [reviewActions, commentCommit],
   )
+  // The explorer holds the conversations about code outside the change.
+  const explorerComments = useMemo(
+    () => ({
+      threads: (review?.threads ?? []).filter((t) => t.anchor.kind === 'line'),
+      actions: paneActions,
+      agentConnected: agentAttached,
+      workingOn,
+      queuedOn,
+    }),
+    [review?.threads, paneActions, agentAttached, workingOn, queuedOn],
+  )
   const comments: ReviewComments = useMemo(
     () => ({
       partition,
@@ -1505,17 +1646,59 @@ function Review() {
     },
     [data, enterLayerFor, revealFile, scrollToFile],
   )
+  // A file card's Explorer button: the whole file, landing on its first change.
+  // A deleted file only has its before side.
+  const exploreFile = useCallback(
+    (file: FileChange) => {
+      const deleted = file.status === 'deleted'
+      const rows = file.hunks[0]?.lines ?? []
+      const line = deleted
+        ? (rows.find((l) => l.kind === 'del')?.oldNo ?? null)
+        : (rows.find((l) => l.kind === 'add')?.newNo ??
+          rows.find((l) => l.newNo !== null)?.newNo ??
+          null)
+      explore(
+        {
+          path: deleted ? (file.oldPath ?? file.path) : file.path,
+          side: deleted ? 'base' : 'head',
+          rev: file.rev ?? null,
+          line,
+          definition: null,
+        },
+        'file',
+      )
+    },
+    [explore],
+  )
+  // The same, from the symbol card or the explorer: the diff is where the
+  // reviewer is going, so the explorer closes behind them.
+  const jumpFromSymbol = useCallback(
+    (target: JumpTarget) => {
+      setExplorer(null)
+      jumpToLine(target)
+    },
+    [jumpToLine],
+  )
 
   // A `path:line` reference in a layer summary or a thread. The line is
   // head-side, and the landing is its row, the way a usage lands: a new file is
-  // one hunk, so landing on the hunk would mean landing on line 1.
+  // one hunk, so landing on the hunk would mean landing on line 1. A file the
+  // change does not touch opens in the explorer instead.
   const jumpTo = useCallback(
     (path: string, line: number | null) => {
-      if (!data?.files.some((f) => f.path === path)) return
+      // A file the change does not touch, or a line its hunks do not show (a
+      // comment on code outside the change), opens in the explorer.
+      if (
+        !data?.files.some((f) => f.path === path) ||
+        (line !== null && !inDiff(data.files, path, 'head', line))
+      ) {
+        explore({ path, side: 'head', rev: null, line, definition: null }, 'link')
+        return
+      }
       if (line === null) pickFile(path)
       else jumpToLine({ path, side: 'head', line })
     },
-    [data, pickFile, jumpToLine],
+    [data, pickFile, jumpToLine, explore],
   )
 
   // The guide is a map; a map you can click is navigation. File references in
@@ -1671,6 +1854,22 @@ function Review() {
       commitSha?: string
       gone?: boolean
     }) => {
+      // A thread on code outside the change reads where that code is: in the
+      // file explorer, under its lines.
+      const lineAnchor = review?.threads.find((t) => t.id === item.threadId)?.anchor
+      if (lineAnchor?.kind === 'line') {
+        explore(
+          {
+            path: lineAnchor.path,
+            side: 'head',
+            rev: null,
+            line: lineAnchor.line,
+            definition: null,
+          },
+          'thread',
+        )
+        return
+      }
       setOpenThreadId(item.threadId)
       setThreadFocus((prev) => ({ id: item.threadId, n: (prev?.n ?? 0) + 1 }))
       // A thread whose file left the changeset has no file body to scroll to — it
@@ -1747,6 +1946,7 @@ function Review() {
       activeCommit?.sha,
       goCommit,
       review?.threads,
+      explore,
     ],
   )
   /** The rail's row, as `openThread` wants it. */
@@ -1857,6 +2057,7 @@ function Review() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return
+      if (explorerOpen.current) return
       const action = actionForKey(e.key, e.shiftKey)
       if (!action) return
       e.preventDefault()
@@ -2294,6 +2495,16 @@ function Review() {
           run: () => setTheme(t),
         })),
         {
+          id: 'a:explore',
+          group: 'Actions',
+          label: 'Open the file explorer',
+          kbd: '⌘⇧E',
+          run: () => {
+            noteOpen('palette')
+            setExplorer((e) => e ?? lastExplorer.current)
+          },
+        },
+        {
           id: 'a:shortcuts',
           group: 'Actions',
           label: 'Keyboard shortcuts',
@@ -2330,6 +2541,7 @@ function Review() {
             run: () => pickFile(file.path),
           }
         }),
+        ...repoItems,
       ]
   const layerSwitch = commitsOffered ? (
     <LayerSource
@@ -2452,475 +2664,493 @@ function Review() {
     onOpen: (color) => setMapOpen({ color }),
   }
   return (
-    <ReviewContexts pr={pr} reviewers={reviewers} focus={threadFocus} phone={phone}>
-      <MapContext.Provider value={mapData}>
-        <div className={`layout${phone ? ' layout-phone' : ''}`}>
-          <Header
-            starAsk={starAsk}
-            bar={<ControlsBar controls={paneControls} docked />}
-            {...(phone
-              ? {
-                  phone: {
-                    ...phoneWhere,
-                    progress: phoneProgress,
-                    view: (close: () => void) => (
-                      <ViewMenuItems
-                        close={close}
-                        layouts={false}
-                        layer={paneControls.layer !== undefined}
-                        done={paneControls.total - paneControls.left}
-                        hideReviewed={paneControls.hideReviewed}
-                        onHideReviewed={paneControls.onHideReviewed}
-                        hideTests={paneControls.hideTests}
-                        onHideTests={paneControls.onHideTests}
-                        testCount={paneControls.testCount}
-                        onlyChanged={paneControls.onlyChanged}
-                        onOnlyChanged={paneControls.onOnlyChanged}
-                        changedCount={paneControls.changedCount}
-                        viewMode={paneControls.viewMode}
-                        onSetViewMode={paneControls.onSetViewMode}
-                        allCollapsed={paneControls.allCollapsed}
-                        onToggleCollapseAll={paneControls.onToggleCollapseAll}
-                      />
-                    ),
+    <ReviewContexts pr={pr} reviewers={reviewers} focus={threadFocus} phone={phone} map={mapData}>
+      <div className={`layout${phone ? ' layout-phone' : ''}`}>
+        <Header
+          starAsk={starAsk}
+          bar={<ControlsBar controls={paneControls} docked />}
+          {...(phone
+            ? {
+                phone: {
+                  ...phoneWhere,
+                  progress: phoneProgress,
+                  view: (close: () => void) => (
+                    <ViewMenuItems
+                      close={close}
+                      layouts={false}
+                      layer={paneControls.layer !== undefined}
+                      done={paneControls.total - paneControls.left}
+                      hideReviewed={paneControls.hideReviewed}
+                      onHideReviewed={paneControls.onHideReviewed}
+                      hideTests={paneControls.hideTests}
+                      onHideTests={paneControls.onHideTests}
+                      testCount={paneControls.testCount}
+                      onlyChanged={paneControls.onlyChanged}
+                      onOnlyChanged={paneControls.onOnlyChanged}
+                      changedCount={paneControls.changedCount}
+                      viewMode={paneControls.viewMode}
+                      onSetViewMode={paneControls.onSetViewMode}
+                      allCollapsed={paneControls.allCollapsed}
+                      onToggleCollapseAll={paneControls.onToggleCollapseAll}
+                    />
+                  ),
+                },
+              }
+            : {})}
+          nav={
+            phone
+              ? { hidden: !phoneNav, onToggle: () => setPhoneNav((open) => !open) }
+              : {
+                  hidden: navHidden || focusMode,
+                  onToggle: () => {
+                    if (focusMode) setFocusMode(false)
+                    else toggleNav()
                   },
                 }
-              : {})}
-            nav={
-              phone
-                ? { hidden: !phoneNav, onToggle: () => setPhoneNav((open) => !open) }
-                : {
-                    hidden: navHidden || focusMode,
-                    onToggle: () => {
-                      if (focusMode) setFocusMode(false)
-                      else toggleNav()
-                    },
-                  }
-            }
-            changeset={data}
-            agent={{
-              presence,
-              reason: presenceReason,
-              since: presenceSince,
-              activity,
-              onInvite: () => setInviteOpen(true),
-              ...(pr === null
-                ? {
-                    onAddReviewer: () => setReviewerView({ kind: 'add' }),
-                    onShowReviewer: (name?: string) => openAgents(name),
-                    reviewersPanel: {
-                      open: agentsPanel !== null,
-                      onToggle: () => (agentsPanel === null ? openAgents() : setAgentsPanel(null)),
-                    },
-                    ...(review?.reviewerSuggested
-                      ? { reviewerSuggested: review.reviewerSuggested }
-                      : {}),
-                  }
-                : {}),
-              batch: batchForBadge,
-              suggestion:
-                !layerMode &&
-                layersRequest === null &&
-                review?.layersSuggested &&
-                !review.layersSuggested.answered
-                  ? {
-                      reason: review.layersSuggested.reason,
-                      // The chip asks by the preset the agent named, unless the
-                      // reviewer has a default of their own.
-                      onOutline: () =>
-                        requestLayers(
-                          suggestedLayers && presetDefault(presetsPref.settings) === AGENT_PICKS
-                            ? { preset: suggestedLayers.preset.id }
-                            : {},
-                        ),
-                    }
-                  : undefined,
-              monitorOpen,
-              onOpenMonitor: setMonitorOpen,
-              monitorPanel: (
-                <Monitor
-                  stillTo={batch.stillTo}
-                  back={batch.back}
-                  onOpen={(item) => {
-                    setMonitorOpen(false)
-                    openThread(threadTarget(item))
-                  }}
-                  onClose={() => setMonitorOpen(false)}
-                />
-              ),
-            }}
-            review={{
-              openComments,
-              publicDrafts,
-              onFinishReview: () => setFinishOpen(true),
-              onOpenPalette: () => setPaletteOpen(true),
-            }}
-            settings={{
-              theme,
-              onSetTheme: setTheme,
-              critter,
-              onSetCritter: setCritter,
-              onShowVoice: () => setVoiceOpen(true),
-              onShowLayers: () => setLayersDialog(true),
-              // Reviewer agents join branch and working-tree reviews only.
-              ...(pr === null ? { onShowReviewers: () => setReviewerView({ kind: 'page' }) } : {}),
-              ...(telemetry.status ? { onShowPrivacy: () => setPrivacyOpen(true) } : {}),
-              onShowShortcuts: () => setShortcutsOpen(true),
-            }}
-          />
-          <div
-            ref={bodyRef}
-            className={`body${railShut ? ' nav-hidden' : ''}${railDragging ? ' rail-dragging' : ''}`}
-            style={{ '--rail-w': `${railWidthRef.current}px` } as CSSProperties}
-          >
-            {phone && (phoneNav || agentsPanel !== null) && (
-              <button
-                type="button"
-                className="phone-scrim"
-                aria-label={phoneNav ? 'Close the navigator' : 'Close reviewer agents'}
-                onClick={() => {
-                  setPhoneNav(false)
-                  setAgentsPanel(null)
-                }}
-              />
-            )}
-            {!phone && (navHidden || focusMode) && inLayers && (
-              <PlanStrip
-                layers={inLayers ? shownLayers : EMPTY_LAYERS}
-                activeIndex={onOverview ? -1 : activeIndex}
-                onPick={goLayer}
-              />
-            )}
-            <LeftPanel
-              view={panel}
-              onSetView={setPanel}
-              fileCount={data.files.length}
-              layerCount={layerMode ? layerCount : null}
-              layersSuggested={
-                review?.layersSuggested !== undefined && !review.layersSuggested.answered
-              }
-              threadCount={liveThreads}
-              settledCount={settledThreads}
-              wantsYou={wantsYou}
-              threads={
-                <ThreadRail
-                  items={items}
-                  pastItems={pastItems}
-                  pr={pr !== null}
-                  selectedThreadId={openThreadId}
-                  totalThreads={review?.threads.length ?? 0}
-                  onOpen={(item) => openThread(threadTarget(item, item.gone === true))}
-                  onResolve={reviewActions.resolve}
-                  onReopen={reviewActions.reopen}
-                  onDelete={reviewActions.remove}
-                  onClearAll={() => setClearOpen(true)}
-                />
-              }
-              layers={
-                <>
-                  {/* With layers up, the switch rides in their head row; on its
-                    own it is the one row above the commits or the offer. */}
-                  {layerSwitch && !(layerSource === 'steps' && layerMode) && layerSwitch}
-                  {layerSource === 'commits' ? (
-                    <CommitRail
-                      commits={commitList}
-                      filesBySha={commitDiffs}
-                      activeSha={activeCommit?.sha ?? null}
-                      onPick={goCommit}
-                      viewed={viewed}
-                      threads={threadsByPath}
-                      messageThreads={partition.byCommit}
-                      loading={commitsQuery.isLoading}
-                      error={commitsQuery.error ? (commitsQuery.error as Error).message : undefined}
-                      selectedPath={selectedPath}
-                      onPickFile={pickFile}
-                      onToggleFileViewed={toggleFileViewed}
-                      onMarkCommitFiles={markCommitFiles}
-                      onClearCommitFiles={clearCommitFiles}
-                    />
-                  ) : layerMode ? (
-                    <LayerRail
-                      layers={shownLayers}
-                      activeIndex={activeIndex}
-                      onPick={goLayer}
-                      viewed={viewed}
-                      guide={guide}
-                      description={description}
-                      overviewActive={onOverview}
-                      onOpenGuide={hasOverview ? goOverview : undefined}
-                      threads={fileThreads}
-                      attention={fileAttention}
-                      changed={sinceLastReview.changed}
-                      selectedPath={selectedPath}
-                      onPickFile={pickFile}
-                      onToggleFileViewed={toggleLayerFile}
-                      onMarkFiles={(paths, layer) => markLayerFiles(paths, layer, true)}
-                      onClearFiles={(paths, layer) => markLayerFiles(paths, layer, false)}
-                      onAskFile={(path) => {
-                        revealFile(path)
-                        setComposeFilePath(path)
-                      }}
-                      onRefresh={agentAttached ? () => requestLayers(standingAsk) : undefined}
-                      onRemove={() => void reviewApi.removeLayers().catch(() => {})}
-                      request={agentAttached ? layersRequest : null}
-                      preset={presetChip}
-                      presets={layerPresets}
-                      note={layersNote}
-                      sharedBy={review?.layers?.shared?.by}
-                      onAsk={agentAttached ? requestLayers : undefined}
-                      onOpenPresets={() => setLayersDialog(true)}
-                      source={layerSwitch}
-                    />
-                  ) : (
-                    <LayersEmpty
-                      state={layersEmptyState}
-                      onOutline={(ask) => requestLayers(ask)}
-                      onInvite={() => setInviteOpen(true)}
-                      presets={layerPresets}
-                      defaultPreset={presetDefault(presetsPref.settings)}
-                      onManagePresets={() => setLayersDialog(true)}
-                      suggested={suggestedLayers}
-                    />
-                  )}
-                </>
-              }
-              files={
-                <Nav
-                  files={allFiles}
-                  viewed={viewed}
-                  selectedPath={selectedPath}
-                  onPickFile={pickFile}
-                  onToggleFileViewed={toggleFileViewed}
-                  onMarkFiles={markFilesViewed}
-                  onClearFiles={clearFilesViewed}
-                  parts={splitFileSteps}
-                  onAskFile={(path) => {
-                    // The composer renders inside the file body, so the file must be in
-                    // the rendering window first.
-                    revealFile(path)
-                    setComposeFilePath(path)
-                  }}
-                  threads={fileThreads}
-                  attention={fileAttention}
-                  changed={sinceLastReview.changed}
-                  query={filter.query}
-                  onQuery={filter.setQuery}
-                  focusTick={searchFocusTick}
-                  hideReviewed={filter.hideReviewed}
-                  onHideReviewed={filter.setHideReviewed}
-                  hideTests={filter.hideTests}
-                  onHideTests={filter.setHideTests}
-                  onlyChanged={onlyChanged}
-                  onOnlyChanged={setOnlyChanged}
-                />
-              }
-            />
-            {/* biome-ignore lint/a11y/useSemanticElements: a splitter is role=separator with aria-valuenow; an hr element cannot be one */}
-            <div
-              className="rail-resize"
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize file list"
-              aria-valuemin={RAIL_MIN}
-              aria-valuemax={RAIL_MAX}
-              aria-valuenow={railWidth}
-              tabIndex={0}
-              data-tip="Drag to resize · double-click (or Home) to reset"
-              onPointerDown={beginRailResize}
-              onDoubleClick={resetRailWidth}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowLeft') {
-                  e.preventDefault()
-                  commitRailWidth(railWidthRef.current - 16)
-                } else if (e.key === 'ArrowRight') {
-                  e.preventDefault()
-                  commitRailWidth(railWidthRef.current + 16)
-                } else if (e.key === 'Home' || e.key === 'Enter') {
-                  e.preventDefault()
-                  resetRailWidth()
+          }
+          changeset={data}
+          agent={{
+            presence,
+            reason: presenceReason,
+            since: presenceSince,
+            listening: agentListening,
+            activity,
+            onInvite: () => setInviteOpen(true),
+            ...(pr === null
+              ? {
+                  onAddReviewer: () => setReviewerView({ kind: 'add' }),
+                  onShowReviewer: (name?: string) => openAgents(name),
+                  reviewersPanel: {
+                    open: agentsPanel !== null,
+                    onToggle: () => (agentsPanel === null ? openAgents() : setAgentsPanel(null)),
+                  },
+                  ...(review?.reviewerSuggested
+                    ? { reviewerSuggested: review.reviewerSuggested }
+                    : {}),
                 }
+              : {}),
+            batch: batchForBadge,
+            suggestion:
+              !layerMode &&
+              layersRequest === null &&
+              review?.layersSuggested &&
+              !review.layersSuggested.answered
+                ? {
+                    reason: review.layersSuggested.reason,
+                    // The chip asks by the preset the agent named, unless the
+                    // reviewer has a default of their own.
+                    onOutline: () =>
+                      requestLayers(
+                        suggestedLayers && presetDefault(presetsPref.settings) === AGENT_PICKS
+                          ? { preset: suggestedLayers.preset.id }
+                          : {},
+                      ),
+                  }
+                : undefined,
+            monitorOpen,
+            onOpenMonitor: setMonitorOpen,
+            monitorPanel: (
+              <Monitor
+                stillTo={batch.stillTo}
+                back={batch.back}
+                onOpen={(item) => {
+                  setMonitorOpen(false)
+                  openThread(threadTarget(item))
+                }}
+                onClose={() => setMonitorOpen(false)}
+              />
+            ),
+          }}
+          review={{
+            openComments,
+            publicDrafts,
+            onFinishReview: () => setFinishOpen(true),
+            onOpenPalette: () => setPaletteOpen(true),
+            onOpenExplorer: () => toggleExplorer('header'),
+          }}
+          settings={{
+            theme,
+            onSetTheme: setTheme,
+            critter,
+            onSetCritter: setCritter,
+            onShowVoice: () => setVoiceOpen(true),
+            onShowLayers: () => setLayersDialog(true),
+            // Reviewer agents join branch and working-tree reviews only.
+            ...(pr === null ? { onShowReviewers: () => setReviewerView({ kind: 'page' }) } : {}),
+            ...(telemetry.status ? { onShowPrivacy: () => setPrivacyOpen(true) } : {}),
+            onShowShortcuts: () => setShortcutsOpen(true),
+          }}
+        />
+        <div
+          ref={bodyRef}
+          className={`body${railShut ? ' nav-hidden' : ''}${railDragging ? ' rail-dragging' : ''}`}
+          style={{ '--rail-w': `${railWidthRef.current}px` } as CSSProperties}
+        >
+          {phone && (phoneNav || agentsPanel !== null) && (
+            <button
+              type="button"
+              className="phone-scrim"
+              aria-label={phoneNav ? 'Close the navigator' : 'Close reviewer agents'}
+              onClick={() => {
+                setPhoneNav(false)
+                setAgentsPanel(null)
               }}
             />
-            <ReadingPane
-              files={visibleFiles}
-              delta={delta}
-              landed={landedNotice}
-              sinceReview={sinceLastReview.changedHunkIds}
-              hasMore={visibleCount < paneOrder.length}
-              onLoadMore={loadMoreFiles}
-              layer={commitSource ? commitView : layerView}
-              overview={!inCommits && inLayers && onOverview}
-              {...(phone && inLayers && onOverview
-                ? {
-                    outline: (
-                      <PhoneOutline
-                        steps={shownLayers.map((l) => {
-                          const p = layerProgress(l, viewed)
-                          return {
-                            number: l.number,
-                            title: l.title,
-                            files: p.files,
-                            done: p.doneFiles,
-                          }
-                        })}
-                        onPick={goLayer}
-                      />
-                    ),
-                  }
-                : {})}
-              controls={paneControls}
-              viewed={viewed}
-              onToggleFileViewed={toggleViewedHere}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              viewMode={shownMode}
-              collapsed={collapsed}
-              onToggleCollapsed={toggleCollapsed}
-              comments={paneComments}
-            />
-            {pr === null && agentsPanel && (
-              <AgentsPanel
-                key={agentsPanel.n}
-                {...(agentsPanel.on !== undefined ? { focus: agentsPanel.on } : {})}
-                threads={review?.threads ?? []}
-                onAdd={() => setReviewerView({ kind: 'add' })}
-                onManage={() => setReviewerView({ kind: 'page' })}
-                onOpenThread={openThreadById}
-              />
-            )}
-          </div>
-          {phone && paneControls.layer && <PhoneLayerBar layer={paneControls.layer} />}
-          {mapOpen && (
-            <Modal
-              title="Changeset map"
-              wide
-              className="cmap-modal"
-              onClose={() => setMapOpen(null)}
-            >
-              <ChangesetMap
-                {...mapData}
-                color={mapOpen.color ?? mapColor}
-                onColor={(color) => {
-                  setMapOpen({})
-                  setMapColor(color)
-                }}
-              />
-            </Modal>
           )}
-          {finishOpen &&
-            (data.pr ? (
-              <SubmitReview
-                coverage={coverage}
-                presence={presence}
-                onFinish={finishReview}
-                onInvite={() => {
-                  setFinishOpen(false)
-                  setInviteOpen(true)
-                }}
-                onClose={closeFinish}
-              />
-            ) : (
-              <FinishReview
-                coverage={coverage}
-                presence={presence}
-                checkOff={checkOff}
-                onResolve={settleThread}
-                onReopen={pushBackThread}
-                onFinish={finishReview}
-                onInvite={() => {
-                  setFinishOpen(false)
-                  setInviteOpen(true)
-                }}
-                onClose={closeFinish}
-              />
-            ))}
-          {clearOpen && (
-            <ClearThreads
-              total={review?.threads.length ?? 0}
-              past={pastThreads.length}
-              outdated={pastThreads.filter((t) => t.github?.outdated === true).length}
-              onClear={clearThreads}
-              onClose={() => setClearOpen(false)}
+          {!phone && (navHidden || focusMode) && inLayers && (
+            <PlanStrip
+              layers={inLayers ? shownLayers : EMPTY_LAYERS}
+              activeIndex={onOverview ? -1 : activeIndex}
+              onPick={goLayer}
             />
           )}
-          <AgentNotices
-            notices={banner.notices}
-            onOpen={banner.open}
-            onDismiss={banner.dismiss}
-            onClear={banner.clear}
-            onOpenMonitor={() => setMonitorOpen(true)}
+          <LeftPanel
+            view={panel}
+            onSetView={setPanel}
+            fileCount={data.files.length}
+            layerCount={layerMode ? layerCount : null}
+            layersSuggested={
+              review?.layersSuggested !== undefined && !review.layersSuggested.answered
+            }
+            threadCount={liveThreads}
+            settledCount={settledThreads}
+            wantsYou={wantsYou}
+            threads={
+              <ThreadRail
+                items={items}
+                pastItems={pastItems}
+                pr={pr !== null}
+                selectedThreadId={openThreadId}
+                totalThreads={review?.threads.length ?? 0}
+                onOpen={(item) => openThread(threadTarget(item, item.gone === true))}
+                onResolve={reviewActions.resolve}
+                onReopen={reviewActions.reopen}
+                onDelete={reviewActions.remove}
+                onClearAll={() => setClearOpen(true)}
+              />
+            }
+            layers={
+              <>
+                {/* With layers up, the switch rides in their head row; on its
+                    own it is the one row above the commits or the offer. */}
+                {layerSwitch && !(layerSource === 'steps' && layerMode) && layerSwitch}
+                {layerSource === 'commits' ? (
+                  <CommitRail
+                    commits={commitList}
+                    filesBySha={commitDiffs}
+                    activeSha={activeCommit?.sha ?? null}
+                    onPick={goCommit}
+                    viewed={viewed}
+                    threads={threadsByPath}
+                    messageThreads={partition.byCommit}
+                    loading={commitsQuery.isLoading}
+                    error={commitsQuery.error ? (commitsQuery.error as Error).message : undefined}
+                    selectedPath={selectedPath}
+                    onPickFile={pickFile}
+                    onToggleFileViewed={toggleFileViewed}
+                    onMarkCommitFiles={markCommitFiles}
+                    onClearCommitFiles={clearCommitFiles}
+                  />
+                ) : layerMode ? (
+                  <LayerRail
+                    layers={shownLayers}
+                    activeIndex={activeIndex}
+                    onPick={goLayer}
+                    viewed={viewed}
+                    guide={guide}
+                    description={description}
+                    overviewActive={onOverview}
+                    onOpenGuide={hasOverview ? goOverview : undefined}
+                    threads={fileThreads}
+                    attention={fileAttention}
+                    changed={sinceLastReview.changed}
+                    selectedPath={selectedPath}
+                    onPickFile={pickFile}
+                    onToggleFileViewed={toggleLayerFile}
+                    onMarkFiles={(paths, layer) => markLayerFiles(paths, layer, true)}
+                    onClearFiles={(paths, layer) => markLayerFiles(paths, layer, false)}
+                    onAskFile={(path) => {
+                      revealFile(path)
+                      setComposeFilePath(path)
+                    }}
+                    onRefresh={agentAttached ? () => requestLayers(standingAsk) : undefined}
+                    onRemove={() => void reviewApi.removeLayers().catch(() => {})}
+                    request={agentAttached ? layersRequest : null}
+                    preset={presetChip}
+                    presets={layerPresets}
+                    note={layersNote}
+                    sharedBy={review?.layers?.shared?.by}
+                    onAsk={agentAttached ? requestLayers : undefined}
+                    onOpenPresets={() => setLayersDialog(true)}
+                    source={layerSwitch}
+                  />
+                ) : (
+                  <LayersEmpty
+                    state={layersEmptyState}
+                    onOutline={(ask) => requestLayers(ask)}
+                    onInvite={() => setInviteOpen(true)}
+                    presets={layerPresets}
+                    defaultPreset={presetDefault(presetsPref.settings)}
+                    onManagePresets={() => setLayersDialog(true)}
+                    suggested={suggestedLayers}
+                  />
+                )}
+              </>
+            }
+            files={
+              <Nav
+                files={allFiles}
+                viewed={viewed}
+                selectedPath={selectedPath}
+                onPickFile={pickFile}
+                onToggleFileViewed={toggleFileViewed}
+                onMarkFiles={markFilesViewed}
+                onClearFiles={clearFilesViewed}
+                parts={splitFileSteps}
+                onAskFile={(path) => {
+                  // The composer renders inside the file body, so the file must be in
+                  // the rendering window first.
+                  revealFile(path)
+                  setComposeFilePath(path)
+                }}
+                threads={fileThreads}
+                attention={fileAttention}
+                changed={sinceLastReview.changed}
+                query={filter.query}
+                onQuery={filter.setQuery}
+                focusTick={searchFocusTick}
+                hideReviewed={filter.hideReviewed}
+                onHideReviewed={filter.setHideReviewed}
+                hideTests={filter.hideTests}
+                onHideTests={filter.setHideTests}
+                onlyChanged={onlyChanged}
+                onOnlyChanged={setOnlyChanged}
+              />
+            }
           />
-          {telemetry.status && (
-            <TelemetryNotice
-              status={telemetry.status}
-              onShown={telemetry.markShown}
-              onAcknowledge={telemetry.acknowledge}
-            />
-          )}
-          {privacyOpen && telemetry.status && (
-            <Privacy
-              status={telemetry.status}
-              onSetEnabled={telemetry.setEnabled}
-              onClose={() => setPrivacyOpen(false)}
-            />
-          )}
-          <ArtifactViewer />
-          {shortcutsOpen && <Shortcuts onClose={() => setShortcutsOpen(false)} />}
-          {paletteOpen && (
-            <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />
-          )}
-          {voiceOpen && (
-            <Voice
-              voice={voicePref.voice}
-              onSave={voicePref.setVoice}
-              onClose={() => setVoiceOpen(false)}
-            />
-          )}
-          {layersDialog && (
-            <LayersPresets
-              settings={presetsPref.settings}
-              onSave={presetsPref.save}
-              review={
-                review
-                  ? {
-                      ...(presetUse ? { inUse: presetUse.id } : {}),
-                      agentAttached,
-                      onUse: (id) => requestLayers({ preset: id }),
-                    }
-                  : undefined
+          {/* biome-ignore lint/a11y/useSemanticElements: a splitter is role=separator with aria-valuenow; an hr element cannot be one */}
+          <div
+            className="rail-resize"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize file list"
+            aria-valuemin={RAIL_MIN}
+            aria-valuemax={RAIL_MAX}
+            aria-valuenow={railWidth}
+            tabIndex={0}
+            data-tip="Drag to resize · double-click (or Home) to reset"
+            onPointerDown={beginRailResize}
+            onDoubleClick={resetRailWidth}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') {
+                e.preventDefault()
+                commitRailWidth(railWidthRef.current - 16)
+              } else if (e.key === 'ArrowRight') {
+                e.preventDefault()
+                commitRailWidth(railWidthRef.current + 16)
+              } else if (e.key === 'Home' || e.key === 'Enter') {
+                e.preventDefault()
+                resetRailWidth()
               }
-              onClose={() => setLayersDialog(false)}
-            />
-          )}
-          {reviewerView?.kind === 'add' && (
-            <InviteReviewer
-              agentAttached={presence !== 'waiting'}
-              {...(review?.reviewerSuggested ? { suggested: review.reviewerSuggested } : {})}
-              {...(review?.reviewerSet ? { picked: review.reviewerSet } : {})}
-              {...(reviewerView.roles !== undefined ? { preselect: reviewerView.roles } : {})}
+            }}
+          />
+          <ReadingPane
+            files={visibleFiles}
+            delta={delta}
+            landed={landedNotice}
+            sinceReview={sinceLastReview.changedHunkIds}
+            hasMore={visibleCount < paneOrder.length}
+            onLoadMore={loadMoreFiles}
+            layer={commitSource ? commitView : layerView}
+            overview={!inCommits && inLayers && onOverview}
+            {...(phone && inLayers && onOverview
+              ? {
+                  outline: (
+                    <PhoneOutline
+                      steps={shownLayers.map((l) => {
+                        const p = layerProgress(l, viewed)
+                        return {
+                          number: l.number,
+                          title: l.title,
+                          files: p.files,
+                          done: p.doneFiles,
+                        }
+                      })}
+                      onPick={goLayer}
+                    />
+                  ),
+                }
+              : {})}
+            controls={paneControls}
+            viewed={viewed}
+            onToggleFileViewed={toggleViewedHere}
+            onExploreFile={exploreFile}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            viewMode={shownMode}
+            collapsed={collapsed}
+            onToggleCollapsed={toggleCollapsed}
+            comments={paneComments}
+          />
+          {pr === null && agentsPanel && (
+            <AgentsPanel
+              key={agentsPanel.n}
+              {...(agentsPanel.on !== undefined ? { focus: agentsPanel.on } : {})}
+              threads={review?.threads ?? []}
+              onAdd={() => setReviewerView({ kind: 'add' })}
               onManage={() => setReviewerView({ kind: 'page' })}
-              onStarted={() => openAgents()}
-              onClose={() => setReviewerView(null)}
+              onOpenThread={openThreadById}
             />
           )}
-          {reviewerView?.kind === 'page' && (
-            <ReviewerAgents
-              {...(reviewerView.on ? { initial: reviewerView.on } : {})}
-              agentAttached={presence !== 'waiting'}
-              onAdd={(roles) => setReviewerView({ kind: 'add', roles })}
-              onClose={() => setReviewerView(null)}
-            />
-          )}
-          {inviteOpen && (
-            <InviteAgent
-              presence={presence}
-              reason={presenceReason}
-              onClose={() => setInviteOpen(false)}
-            />
-          )}
-          <SymbolHoverLayer files={data?.files ?? EMPTY_FILES} onJump={jumpToLine} />
         </div>
-      </MapContext.Provider>
+        {phone && paneControls.layer && <PhoneLayerBar layer={paneControls.layer} />}
+        {mapOpen && (
+          <Modal title="Changeset map" wide className="cmap-modal" onClose={() => setMapOpen(null)}>
+            <ChangesetMap
+              {...mapData}
+              color={mapOpen.color ?? mapColor}
+              onColor={(color) => {
+                setMapOpen({})
+                setMapColor(color)
+              }}
+            />
+          </Modal>
+        )}
+        {finishOpen &&
+          (data.pr ? (
+            <SubmitReview
+              coverage={coverage}
+              presence={presence}
+              onFinish={finishReview}
+              onInvite={() => {
+                setFinishOpen(false)
+                setInviteOpen(true)
+              }}
+              onClose={closeFinish}
+            />
+          ) : (
+            <FinishReview
+              coverage={coverage}
+              presence={presence}
+              checkOff={checkOff}
+              onResolve={settleThread}
+              onReopen={pushBackThread}
+              onFinish={finishReview}
+              onInvite={() => {
+                setFinishOpen(false)
+                setInviteOpen(true)
+              }}
+              onClose={closeFinish}
+            />
+          ))}
+        {clearOpen && (
+          <ClearThreads
+            total={review?.threads.length ?? 0}
+            past={pastThreads.length}
+            outdated={pastThreads.filter((t) => t.github?.outdated === true).length}
+            onClear={clearThreads}
+            onClose={() => setClearOpen(false)}
+          />
+        )}
+        <AgentNotices
+          notices={banner.notices}
+          onOpen={banner.open}
+          onDismiss={banner.dismiss}
+          onClear={banner.clear}
+          onOpenMonitor={() => setMonitorOpen(true)}
+        />
+        {telemetry.status && (
+          <TelemetryNotice
+            status={telemetry.status}
+            onShown={telemetry.markShown}
+            onAcknowledge={telemetry.acknowledge}
+          />
+        )}
+        {privacyOpen && telemetry.status && (
+          <Privacy
+            status={telemetry.status}
+            onSetEnabled={telemetry.setEnabled}
+            onClose={() => setPrivacyOpen(false)}
+          />
+        )}
+        <ArtifactViewer />
+        {shortcutsOpen && <Shortcuts onClose={() => setShortcutsOpen(false)} />}
+        {paletteOpen && (
+          <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />
+        )}
+        {voiceOpen && (
+          <Voice
+            voice={voicePref.voice}
+            onSave={voicePref.setVoice}
+            onClose={() => setVoiceOpen(false)}
+          />
+        )}
+        {layersDialog && (
+          <LayersPresets
+            settings={presetsPref.settings}
+            onSave={presetsPref.save}
+            review={
+              review
+                ? {
+                    ...(presetUse ? { inUse: presetUse.id } : {}),
+                    agentAttached,
+                    onUse: (id) => requestLayers({ preset: id }),
+                  }
+                : undefined
+            }
+            onClose={() => setLayersDialog(false)}
+          />
+        )}
+        {reviewerView?.kind === 'add' && (
+          <InviteReviewer
+            agentAttached={presence !== 'waiting'}
+            {...(review?.reviewerSuggested ? { suggested: review.reviewerSuggested } : {})}
+            {...(review?.reviewerSet ? { picked: review.reviewerSet } : {})}
+            {...(reviewerView.roles !== undefined ? { preselect: reviewerView.roles } : {})}
+            onManage={() => setReviewerView({ kind: 'page' })}
+            onStarted={() => openAgents()}
+            onClose={() => setReviewerView(null)}
+          />
+        )}
+        {reviewerView?.kind === 'page' && (
+          <ReviewerAgents
+            {...(reviewerView.on ? { initial: reviewerView.on } : {})}
+            agentAttached={presence !== 'waiting'}
+            onAdd={(roles) => setReviewerView({ kind: 'add', roles })}
+            onClose={() => setReviewerView(null)}
+          />
+        )}
+        {inviteOpen && (
+          <InviteAgent
+            presence={presence}
+            reason={presenceReason}
+            onClose={() => setInviteOpen(false)}
+          />
+        )}
+        <SymbolHoverLayer
+          files={data?.files ?? EMPTY_FILES}
+          onJump={jumpFromSymbol}
+          onExplore={(t) => explore(t, t.definition ? 'definition' : 'usage')}
+        />
+        {explorer && (
+          <Explorer
+            files={data?.files ?? EMPTY_FILES}
+            state={explorer}
+            searching={fileSearch}
+            onSearching={setFileSearch}
+            onOpen={(t, how) => setExplorer((e) => openTarget(e, t, how))}
+            onBack={() => setExplorer((e) => (e ? goBack(e) : e))}
+            onForward={() => setExplorer((e) => (e ? goForward(e) : e))}
+            onCloseTab={(key) => setExplorer((e) => (e ? closeTab(e, key) : e))}
+            onClose={() => {
+              setExplorer(null)
+              setFileSearch(false)
+            }}
+            onOpenInDiff={jumpFromSymbol}
+            comments={explorerComments}
+          />
+        )}
+      </div>
     </ReviewContexts>
   )
 }
@@ -2932,6 +3162,7 @@ function ReviewContexts({
   reviewers,
   focus,
   phone,
+  map,
   children,
 }: {
   pr: PrInfo | null
@@ -2939,13 +3170,17 @@ function ReviewContexts({
   focus: { id: string; n: number } | null
   /** The phone layout is on: cards, composers and threads take their phone form. */
   phone: boolean
+  /** What every ```changeset-map card in the review draws from. */
+  map: MapData
   children: ReactNode
 }) {
   return (
     <PrContext.Provider value={pr}>
       <ReviewersContext.Provider value={reviewers}>
         <ThreadFocusContext.Provider value={focus}>
-          <PhoneContext.Provider value={phone}>{children}</PhoneContext.Provider>
+          <PhoneContext.Provider value={phone}>
+            <MapContext.Provider value={map}>{children}</MapContext.Provider>
+          </PhoneContext.Provider>
         </ThreadFocusContext.Provider>
       </ReviewersContext.Provider>
     </PrContext.Provider>

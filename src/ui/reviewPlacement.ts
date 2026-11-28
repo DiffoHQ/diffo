@@ -38,6 +38,9 @@ export function partitionThreads(files: FileChange[], threads: ReviewThread[]): 
     // files it with the past, so there is no fallback to pick.
     else if (anchor.kind === 'layer') push(byLayer, anchor.layerId, thread)
     else if (anchor.kind === 'commit') push(byCommit, anchor.sha, thread)
+    // Code outside the change has no hunk or file card to sit under: it is read
+    // with the notes on the whole changeset, and in the file explorer.
+    else if (anchor.kind === 'line') changeset.push(thread)
     else if (anchor.kind === 'file') {
       if (paths.has(anchor.path)) push(byFile, anchor.path, thread)
       else changeset.push(thread)
@@ -86,8 +89,11 @@ export function partitionForCommit(
   const placed: ReviewThread[] = []
   for (const thread of threads) {
     const anchor = thread.anchor
-    if (anchor.kind === 'changeset' || anchor.kind === 'commit') placed.push(thread)
-    else if (anchor.kind === 'file') {
+    // Code outside the change is outside every commit too: it reads with the
+    // notes on the whole changeset, as on the Files tab.
+    if (anchor.kind === 'changeset' || anchor.kind === 'commit' || anchor.kind === 'line') {
+      placed.push(thread)
+    } else if (anchor.kind === 'file') {
       if (paths.has(anchor.path)) placed.push(thread)
     } else if (anchor.kind === 'hunk' && paths.has(anchor.path)) {
       placed.push({ ...thread, anchor: translateHunkAnchor(anchor, fullFiles, commitFiles) })

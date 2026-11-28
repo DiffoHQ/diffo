@@ -628,6 +628,8 @@ export interface ReviewComments {
 export interface ReviewHandlers {
   viewed?: ReadonlySet<string>
   onToggleFileViewed?: (path: string) => void
+  /** Open the whole file in the file explorer, at its first change. */
+  onExploreFile?: (file: FileChange) => void
   selectedId?: string | null
   onSelect?: (hunkId: string) => void
   viewMode?: ViewMode
@@ -656,8 +658,11 @@ function FileHeader({
   onToggleWhole,
   onComment,
   onToggleFileViewed,
+  onExplore,
 }: {
   file: FileChange
+  /** Open the whole file in the file explorer. */
+  onExplore?: () => void
   viewed?: ReadonlySet<string>
   collapsed?: boolean
   onToggle?: () => void
@@ -799,6 +804,21 @@ function FileHeader({
         >
           <Icon name="book" size="sm" />
           Preview
+        </button>
+      )}
+      {onExplore && (
+        <button
+          type="button"
+          className="file-preview-btn file-explore-btn"
+          title="Read the whole file, and the code around it, in the file explorer"
+          aria-label={`Open ${file.path} in the file explorer`}
+          onClick={(e) => {
+            stop(e)
+            onExplore()
+          }}
+        >
+          <Icon name="folder" size="sm" />
+          <span className="file-explore-label">Explorer</span>
         </button>
       )}
       {onToggleFileViewed && (
@@ -1790,6 +1810,7 @@ export function ReadingPane({
                       })
                   : undefined
               }
+              onExplore={handlers.onExploreFile ? () => handlers.onExploreFile!(file) : undefined}
               onToggleFileViewed={
                 handlers.onToggleFileViewed
                   ? () => handlers.onToggleFileViewed!(file.path)

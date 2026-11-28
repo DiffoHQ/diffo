@@ -180,7 +180,12 @@ export function githubPosition(
   body: string,
   files: readonly FileChange[],
 ): { draft: ReviewDraftComment; downgraded: boolean } | null {
-  if (anchor.kind === 'changeset' || anchor.kind === 'layer' || anchor.kind === 'commit') {
+  if (
+    anchor.kind === 'changeset' ||
+    anchor.kind === 'layer' ||
+    anchor.kind === 'commit' ||
+    anchor.kind === 'line'
+  ) {
     return null
   }
 
