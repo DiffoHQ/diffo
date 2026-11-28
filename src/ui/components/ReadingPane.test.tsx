@@ -181,6 +181,28 @@ describe('ReadingPane', () => {
     expect(calls).toEqual(['src/b.ts'])
   })
 
+  describe('the Explorer button', () => {
+    it('opens the file in the file explorer, without folding the card', () => {
+      const opened: FileChange[] = []
+      const folded: string[] = []
+      render(
+        <ReadingPane
+          files={[FILES[0]!]}
+          onExploreFile={(f) => opened.push(f)}
+          onToggleCollapsed={(p) => folded.push(p)}
+        />,
+      )
+      fireEvent.click(screen.getByLabelText('Open src/b.ts in the file explorer'))
+      expect(opened.map((f) => f.path)).toEqual(['src/b.ts'])
+      expect(folded).toEqual([])
+    })
+
+    it('is not offered without a way to open the explorer', () => {
+      render(<ReadingPane files={[FILES[0]!]} />)
+      expect(screen.queryByLabelText('Open src/b.ts in the file explorer')).toBeNull()
+    })
+  })
+
   describe('file-level viewed', () => {
     it('the file header carries the Viewed checkbox, and the hunk header does not', () => {
       const calls: string[] = []

@@ -19,6 +19,20 @@ export function claimEscape(name: string): () => void {
   }
 }
 
+/** Take the top of the Escape stack, and ask at key time whether you still
+ * hold it — for a layer that binds its own Escape, like the peek panel. */
+export function holdEscape(name: string): { isTop: () => boolean; release: () => void } {
+  const me = Symbol(name)
+  stack.push(me)
+  return {
+    isTop: () => stack.at(-1) === me,
+    release: () => {
+      const at = stack.indexOf(me)
+      if (at !== -1) stack.splice(at, 1)
+    },
+  }
+}
+
 /**
  * Every dialog in the app, so none of them can be missing a way out again.
  *

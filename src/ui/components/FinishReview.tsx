@@ -19,6 +19,7 @@ function rowAnchor(anchor: Anchor): string {
   if (anchor.kind === 'file') return anchor.path
   if (anchor.kind === 'layer') return `layer “${anchor.title}”`
   if (anchor.kind === 'commit') return commitLabel(anchor)
+  if (anchor.kind === 'line') return `${anchor.path}:${anchorSpan(anchor)} (outside the change)`
   return `${anchor.path}:${anchorSpan(anchor)}${anchor.side === 'old' ? ' (old side)' : ''}`
 }
 

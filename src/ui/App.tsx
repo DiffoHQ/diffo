@@ -52,6 +52,7 @@ import { ArtifactViewer } from './components/ArtifactViewer.js'
 import { ClearThreads } from './components/ClearThreads.js'
 import { CommandPalette } from './components/CommandPalette.js'
 import { CommitRail, commitProgress } from './components/CommitRail.js'
+import { Explorer } from './components/Explorer.js'
 import { FinishReview } from './components/FinishReview.js'
 import { Header } from './components/Header.js'
 import { Icon, IconSprite } from './components/Icon.js'
@@ -90,6 +91,18 @@ import { ThreadRail } from './components/ThreadRail.js'
 import { type ReviewActions, ThreadFocusContext } from './components/Threads.js'
 import { Voice } from './components/Voice.js'
 import { useCritter } from './critterPref.js'
+import {
+  closeTab,
+  currentOf,
+  EMPTY_EXPLORER,
+  type ExplorerState,
+  type ExploreTarget,
+  formatHash,
+  goBack,
+  goForward,
+  openTarget,
+  parseHash,
+} from './explorer.js'
 import { expandMarks, fileMarks, isFileViewed } from './fileMarks.js'
 import { fileAnchor, glideTo } from './hooks.js'
 import { actionForKey, isTypingTarget } from './keyboard.js'
@@ -125,7 +138,8 @@ import { partitionForCommit, partitionThreads, threadsByFile } from './reviewPla
 import { notifyRolesChanged } from './rolesPref.js'
 import { computeSinceLastReview } from './sinceLastReview.js'
 import { useStarNudge } from './starNudge.js'
-import { useTelemetry } from './telemetry.js'
+import { inDiff, useRepoFiles } from './symbols.js'
+import { type ExplorerFrom, noteExplorer, useTelemetry } from './telemetry.js'
 import { useTheme } from './theme.js'
 import {
   agentActivity,
@@ -188,6 +202,30 @@ function flashLanding(node: Element): void {
 }
 
 const EMPTY_FILES: FileChange[] = []
+
+/** Quick open's reach past the changeset: every other file in the repo, opened
+ * read-only in the file explorer. The changed ones are already under Files. */
+function repoPaletteItems(
+  repo: readonly string[] | undefined,
+  changed: readonly FileChange[],
+  explore: (t: ExploreTarget, from: ExplorerFrom) => void,
+): PaletteItem[] {
+  if (!repo) return []
+  const inChange = new Set(changed.map((f) => f.path))
+  return repo
+    .filter((path) => !inChange.has(path))
+    .map((path) => {
+      const cut = path.lastIndexOf('/')
+      return {
+        id: `r:${path}`,
+        group: 'Repository' as const,
+        label: path.slice(cut + 1),
+        ...(cut === -1 ? {} : { hint: path.slice(0, cut) }),
+        run: () =>
+          explore({ path, side: 'head', rev: null, line: null, definition: null }, 'palette'),
+      }
+    })
+}
 const EMPTY_COMMITS: CommitInfo[] = []
 
 function useLiveUpdates(): {
@@ -551,6 +589,91 @@ function Review() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  // The file explorer: any file, read-only, over the review. null is closed. A
+  // `#explore=path:line` URL opens it on load, and its tabs and trail outlive
+  // closing it, so reopening — from the header or a jump — finds them again.
+  const [explorer, setExplorer] = useState<ExplorerState | null>(() => {
+    const t = parseHash(window.location.hash)
+    return t ? openTarget(null, t) : null
+  })
+  const lastExplorer = useRef<ExplorerState>(EMPTY_EXPLORER)
+  /** Read by the review's single-key shortcuts: the review is hidden while
+   * the explorer is up, so `v`, `c`, `?` and friends must not act on it. */
+  const explorerOpen = useRef(false)
+  explorerOpen.current = explorer !== null
+  useEffect(() => {
+    if (explorer) lastExplorer.current = explorer
+    // However it closed (Escape, ⌘⇧E, Open in diff), Go to file closes with it.
+    else setFileSearch(false)
+  }, [explorer])
+  // Usage data: an open counts once, by the way in that opened it — moving
+  // around inside the explorer is not opening it.
+  const noteOpen = useCallback((from: ExplorerFrom) => {
+    if (!explorerOpen.current) noteExplorer({ from })
+  }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, for a link the page loaded on
+  useEffect(() => {
+    if (explorer) noteExplorer({ from: 'link' })
+  }, [])
+  const explore = useCallback(
+    (t: ExploreTarget, from: ExplorerFrom) => {
+      noteOpen(from)
+      setExplorer((e) => openTarget(e ?? lastExplorer.current, t))
+    },
+    [noteOpen],
+  )
+  const toggleExplorer = useCallback(
+    (from: ExplorerFrom) => {
+      noteOpen(from)
+      setExplorer((e) => (e ? null : lastExplorer.current))
+    },
+    [noteOpen],
+  )
+  // Go to file (⌘P), over the explorer.
+  const [fileSearch, setFileSearch] = useState(false)
+  // ⌘⇧E / Ctrl-Shift-E toggles the explorer; ⌘P / Ctrl-P finds a file (the
+  // explorer takes ⌘P itself while it is open).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = (e.metaKey || e.ctrlKey) && !e.altKey
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'e') {
+        e.preventDefault()
+        toggleExplorer('shortcut')
+      } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault()
+        noteOpen('search')
+        setExplorer((x) => x ?? lastExplorer.current)
+        setFileSearch(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [toggleExplorer, noteOpen])
+  // The URL follows the explorer, so a reload or a pasted link comes back to the
+  // same line. Head side only: a link is for the code as it is.
+  useEffect(() => {
+    const current = explorer ? currentOf(explorer) : null
+    const want =
+      current && current.side === 'head' && current.rev === null ? formatHash(current) : ''
+    const ours = parseHash(window.location.hash) !== null
+    if (want === window.location.hash || (!want && !ours)) return
+    window.history.replaceState(
+      window.history.state,
+      '',
+      want || window.location.pathname + window.location.search,
+    )
+  }, [explorer])
+  // Quick open lists every file in the repo, not only the changed ones.
+  const repoFiles = useRepoFiles(paletteOpen)
+  // Built once per listing, not on every render while the palette is up: a big
+  // repo is tens of thousands of rows.
+  const repoItems = useMemo(
+    () =>
+      paletteOpen
+        ? repoPaletteItems(repoFiles.data?.files, data?.files ?? EMPTY_FILES, explore)
+        : [],
+    [paletteOpen, repoFiles.data, data?.files, explore],
+  )
   const [inviteOpen, setInviteOpen] = useState(false)
   // The agents panel on the right: open, and on which reviewer.
   // Each ask is numbered: the sidebar opens afresh on it, so clicking the face
@@ -1059,6 +1182,17 @@ function Review() {
     }),
     [reviewActions, commentCommit],
   )
+  // The explorer holds the conversations about code outside the change.
+  const explorerComments = useMemo(
+    () => ({
+      threads: (review?.threads ?? []).filter((t) => t.anchor.kind === 'line'),
+      actions: paneActions,
+      agentConnected: agentAttached,
+      workingOn,
+      queuedOn,
+    }),
+    [review?.threads, paneActions, agentAttached, workingOn, queuedOn],
+  )
   const comments: ReviewComments = useMemo(
     () => ({
       partition,
@@ -1494,17 +1628,59 @@ function Review() {
     },
     [data, enterLayerFor, revealFile, scrollToFile],
   )
+  // A file card's Explorer button: the whole file, landing on its first change.
+  // A deleted file only has its before side.
+  const exploreFile = useCallback(
+    (file: FileChange) => {
+      const deleted = file.status === 'deleted'
+      const rows = file.hunks[0]?.lines ?? []
+      const line = deleted
+        ? (rows.find((l) => l.kind === 'del')?.oldNo ?? null)
+        : (rows.find((l) => l.kind === 'add')?.newNo ??
+          rows.find((l) => l.newNo !== null)?.newNo ??
+          null)
+      explore(
+        {
+          path: deleted ? (file.oldPath ?? file.path) : file.path,
+          side: deleted ? 'base' : 'head',
+          rev: file.rev ?? null,
+          line,
+          definition: null,
+        },
+        'file',
+      )
+    },
+    [explore],
+  )
+  // The same, from the symbol card or the explorer: the diff is where the
+  // reviewer is going, so the explorer closes behind them.
+  const jumpFromSymbol = useCallback(
+    (target: JumpTarget) => {
+      setExplorer(null)
+      jumpToLine(target)
+    },
+    [jumpToLine],
+  )
 
   // A `path:line` reference in a layer summary or a thread. The line is
   // head-side, and the landing is its row, the way a usage lands: a new file is
-  // one hunk, so landing on the hunk would mean landing on line 1.
+  // one hunk, so landing on the hunk would mean landing on line 1. A file the
+  // change does not touch opens in the explorer instead.
   const jumpTo = useCallback(
     (path: string, line: number | null) => {
-      if (!data?.files.some((f) => f.path === path)) return
+      // A file the change does not touch, or a line its hunks do not show (a
+      // comment on code outside the change), opens in the explorer.
+      if (
+        !data?.files.some((f) => f.path === path) ||
+        (line !== null && !inDiff(data.files, path, 'head', line))
+      ) {
+        explore({ path, side: 'head', rev: null, line, definition: null }, 'link')
+        return
+      }
       if (line === null) pickFile(path)
       else jumpToLine({ path, side: 'head', line })
     },
-    [data, pickFile, jumpToLine],
+    [data, pickFile, jumpToLine, explore],
   )
 
   // The guide is a map; a map you can click is navigation. File references in
@@ -1660,6 +1836,22 @@ function Review() {
       commitSha?: string
       gone?: boolean
     }) => {
+      // A thread on code outside the change reads where that code is: in the
+      // file explorer, under its lines.
+      const lineAnchor = review?.threads.find((t) => t.id === item.threadId)?.anchor
+      if (lineAnchor?.kind === 'line') {
+        explore(
+          {
+            path: lineAnchor.path,
+            side: 'head',
+            rev: null,
+            line: lineAnchor.line,
+            definition: null,
+          },
+          'thread',
+        )
+        return
+      }
       setOpenThreadId(item.threadId)
       setThreadFocus((prev) => ({ id: item.threadId, n: (prev?.n ?? 0) + 1 }))
       // A thread whose file left the changeset has no file body to scroll to — it
@@ -1736,6 +1928,7 @@ function Review() {
       activeCommit?.sha,
       goCommit,
       review?.threads,
+      explore,
     ],
   )
   /** The rail's row, as `openThread` wants it. */
@@ -1846,6 +2039,7 @@ function Review() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return
+      if (explorerOpen.current) return
       const action = actionForKey(e.key, e.shiftKey)
       if (!action) return
       e.preventDefault()
@@ -2283,6 +2477,16 @@ function Review() {
           run: () => setTheme(t),
         })),
         {
+          id: 'a:explore',
+          group: 'Actions',
+          label: 'Open the file explorer',
+          kbd: '⌘⇧E',
+          run: () => {
+            noteOpen('palette')
+            setExplorer((e) => e ?? lastExplorer.current)
+          },
+        },
+        {
           id: 'a:shortcuts',
           group: 'Actions',
           label: 'Keyboard shortcuts',
@@ -2319,6 +2523,7 @@ function Review() {
             run: () => pickFile(file.path),
           }
         }),
+        ...repoItems,
       ]
   const layerSwitch = commitsOffered ? (
     <LayerSource
@@ -2519,6 +2724,7 @@ function Review() {
             publicDrafts,
             onFinishReview: () => setFinishOpen(true),
             onOpenPalette: () => setPaletteOpen(true),
+            onOpenExplorer: () => toggleExplorer('header'),
           }}
           settings={{
             theme,
@@ -2736,6 +2942,7 @@ function Review() {
             controls={paneControls}
             viewed={viewed}
             onToggleFileViewed={toggleViewedHere}
+            onExploreFile={exploreFile}
             selectedId={selectedId}
             onSelect={setSelectedId}
             viewMode={shownMode}
@@ -2866,7 +3073,29 @@ function Review() {
             onClose={() => setInviteOpen(false)}
           />
         )}
-        <SymbolHoverLayer files={data?.files ?? EMPTY_FILES} onJump={jumpToLine} />
+        <SymbolHoverLayer
+          files={data?.files ?? EMPTY_FILES}
+          onJump={jumpFromSymbol}
+          onExplore={(t) => explore(t, t.definition ? 'definition' : 'usage')}
+        />
+        {explorer && (
+          <Explorer
+            files={data?.files ?? EMPTY_FILES}
+            state={explorer}
+            searching={fileSearch}
+            onSearching={setFileSearch}
+            onOpen={(t, how) => setExplorer((e) => openTarget(e, t, how))}
+            onBack={() => setExplorer((e) => (e ? goBack(e) : e))}
+            onForward={() => setExplorer((e) => (e ? goForward(e) : e))}
+            onCloseTab={(key) => setExplorer((e) => (e ? closeTab(e, key) : e))}
+            onClose={() => {
+              setExplorer(null)
+              setFileSearch(false)
+            }}
+            onOpenInDiff={jumpFromSymbol}
+            comments={explorerComments}
+          />
+        )}
       </div>
     </ReviewContexts>
   )

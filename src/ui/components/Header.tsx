@@ -616,6 +616,8 @@ export interface HeaderReview {
   onFinishReview?: () => void
   /** Opens the command palette (⌘K). */
   onOpenPalette?: () => void
+  /** Opens the file explorer (⌘⇧E). */
+  onOpenExplorer?: () => void
 }
 
 export interface HeaderSettings {
@@ -667,7 +669,13 @@ export function Header({
   /** The one-time GitHub-star ask, said by the critter (or on its own without one). */
   starAsk?: StarAsk
 }) {
-  const { openComments = 0, publicDrafts = 0, onFinishReview, onOpenPalette } = review
+  const {
+    openComments = 0,
+    publicDrafts = 0,
+    onFinishReview,
+    onOpenPalette,
+    onOpenExplorer,
+  } = review
   // The chip's face is the companion's seat; it is empty while the companion is out.
   const seat = useRef<HTMLSpanElement>(null)
   const [companionAway, setCompanionAway] = useState(false)
@@ -707,6 +715,17 @@ export function Header({
               }}
             >
               Jump to…
+            </MenuItem>
+          )}
+          {phone && onOpenExplorer && (
+            <MenuItem
+              icon="folder"
+              onClick={() => {
+                close()
+                onOpenExplorer()
+              }}
+            >
+              File explorer
             </MenuItem>
           )}
           {phone && agent.reviewersPanel && (
@@ -1016,6 +1035,17 @@ export function Header({
         onShow={agent.onShowReviewer}
         suggested={agent.reviewerSuggested}
       />
+      {onOpenExplorer && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon"
+          onClick={onOpenExplorer}
+          aria-label="File explorer"
+          data-tip="File explorer (⌘⇧E)"
+        >
+          <Icon name="folder" size="md" />
+        </button>
+      )}
       {onOpenPalette && (
         <button
           type="button"
