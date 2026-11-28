@@ -6,19 +6,16 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { LayersAtOpen } from '../../shared/presets.js'
 import type { Changeset, PrInfo } from '../../shared/types.js'
 import { REVIEWER_STATUS_WORDS, type ReviewerRow, reviewerRows, useReviewers } from '../actors.js'
 import type { Presence, PresenceReason } from '../api.js'
 import { isDevServer } from '../devMode.js'
 import { shortAgo } from '../markdown.js'
-import { openGithub } from '../starNudge.js'
-import type { Theme } from '../theme.js'
 import { StatusFace } from './AgentsPanel.js'
 import { type CritterEyes, CritterFace, type CritterPal, CritterTrack } from './Critter.js'
 import { Icon } from './Icon.js'
 import { LivingMark } from './LivingMark.js'
-import { Menu, MenuItem, MenuLabel, MenuSep } from './Menu.js'
+import { Menu, MenuItem, MenuSep } from './Menu.js'
 import { type StarAsk, StarBubble } from './StarAsk.js'
 
 /** Where you are, in one line: `repo · from → to`. The branch is one of the two
@@ -530,6 +527,22 @@ const PAL_STATE: Partial<Record<ReviewerRow['status'], CritterPal['state']>> = {
   starting: 'starting',
 }
 
+/** What the add button shows: an empty seat. One more face of the reviewers'
+ * size, grey, with a plus on the corner where theirs carry their status. A
+ * bare plus says "add something"; the seat says what. */
+function AddFace() {
+  return (
+    <span className="stack-face-in stack-add-face" aria-hidden="true">
+      <span className="face">
+        <CritterFace eyes="open" />
+      </span>
+      <span className="stack-badge stack-add-badge">
+        <Icon name="plus" size="sm" />
+      </span>
+    </span>
+  )
+}
+
 /** How many faces the stack shows before it folds the rest into "+N". */
 const STACK_MAX = 4
 
@@ -593,20 +606,20 @@ function AgentStack({
             data-tip={`Your agent suggests a ${suggested.role} reviewer${suggested.reason ? `: ${suggested.reason}` : ''}`}
             aria-label={`Add the ${suggested.role} reviewer your agent suggests`}
           >
-            <Icon name="plus" size="sm" />
+            <AddFace />
             <span className="stack-add-word">{suggested.role} reviewer?</span>
           </button>
         ) : (
           // Until the first reviewer, the button says what it does; then it
-          // is the "+" after their faces.
+          // is the empty seat after their faces.
           <button
             type="button"
-            className={`stack-add${rows.length === 0 ? ' stack-add-labeled' : ''}`}
+            className="stack-add"
             onClick={onAdd}
             data-tip="Add a reviewer agent: a second AI that reads this change"
             aria-label="Add a reviewer agent"
           >
-            <Icon name="plus" size="sm" />
+            <AddFace />
             {rows.length === 0 && <span className="stack-add-word">Add reviewer</span>}
           </button>
         ))}
@@ -654,43 +667,15 @@ export interface HeaderReview {
 }
 
 export interface HeaderSettings {
-  theme?: Theme
-  onSetTheme?: (theme: Theme) => void
   /** Whether decorative motion runs — the header critter, the logo loops; on
    * unless switched off. */
   critter?: boolean
-  onSetCritter?: (on: boolean) => void
-  /** Opens the Voice dialog: how the agent writes PR comments in the reviewer's name. */
-  onShowVoice?: () => void
-  /** Opens the Layers dialog: what the layers are for — presets, the default. */
-  onShowLayers?: () => void
-  /** When the agent layers a review it opens (see shared/presets.ts). */
-  layersAtOpen?: LayersAtOpen
-  onSetLayersAtOpen?: (when: LayersAtOpen) => void
+  /** Opens the Settings window. */
+  onOpen?: () => void
   /** A callout from the Settings button, pointing at it: what just changed
-   * and that it lives here. Opening the menu dismisses it. */
+   * and that it lives there. Opening Settings dismisses it. */
   hint?: { text: ReactNode; onDismiss: () => void }
-  /** Opens the reviewer agents dialog: their roles, and bringing one in. */
-  onShowReviewers?: () => void
-  onShowShortcuts?: () => void
-  /** Opens the Privacy dialog, where the usage-data switch lives. */
-  onShowPrivacy?: () => void
 }
-
-/** The Settings menu's choices for when the agent layers a review. */
-const LAYERS_AT_OPEN_CHOICES: readonly { value: LayersAtOpen; label: string; tip: string }[] = [
-  {
-    value: 'auto',
-    label: 'When it helps',
-    tip: 'The agent layers every change that reads better in order, and says why when it skips one',
-  },
-  { value: 'always', label: 'Always', tip: 'The agent layers every change it opens' },
-  {
-    value: 'request',
-    label: 'When I ask',
-    tip: 'No layers until you ask for them on the Layers tab',
-  },
-]
 
 export function Header({
   changeset,
@@ -699,6 +684,7 @@ export function Header({
   settings = {},
   starAsk,
   bar,
+  view,
   nav,
   phone,
 }: {
@@ -710,9 +696,11 @@ export function Header({
     progress?: number | null
     view?: (close: () => void) => ReactNode
   }
-  /** The reading pane's bar, docked: progress, the pager and the View menu
-   * sit in this bar, so the shell has one bar and not two. */
+  /** The reading pane's bar, docked, so the shell has one bar and not two:
+   * the progress and the line counts, beside where you are. */
   bar?: ReactNode
+  /** The docked bar's View menu, placed with the other tools on the right. */
+  view?: ReactNode
   /** The sidebar's switch: the bar's first control, at the edge of the panel
    * it opens and shuts. */
   nav?: { hidden: boolean; onToggle: () => void }
@@ -734,20 +722,7 @@ export function Header({
   const seat = useRef<HTMLSpanElement>(null)
   const [companionAway, setCompanionAway] = useState(false)
   const [summon, setSummon] = useState(0)
-  const {
-    theme,
-    onSetTheme,
-    critter = true,
-    onSetCritter,
-    onShowVoice,
-    onShowShortcuts,
-    onShowPrivacy,
-    onShowLayers,
-    layersAtOpen,
-    onSetLayersAtOpen,
-    hint,
-    onShowReviewers,
-  } = settings
+  const { critter = true, onOpen: onOpenSettings, hint } = settings
   // The reviewers still at it walk the header with the agent's critter, each
   // in its own colour; one that finished, or left, is not on the floor.
   const reviewers = useReviewers()
@@ -758,12 +733,13 @@ export function Header({
     const state = row.status === 'needs' && gone ? undefined : PAL_STATE[row.status]
     return state ? [{ name: row.name, hue: row.hue, state }] : []
   })
-  const settingsMenu = (
+  // The gear opens the Settings window. On a phone the header has no room for
+  // its other controls, so the gear is a menu that carries them, Settings last.
+  const settingsButton = phone ? (
     <Menu label="Settings" icon="gear" triggerClassName="btn btn-ghost btn-icon">
       {(close) => (
         <>
-          {/* On a phone the header has no room for these, so the menu carries them. */}
-          {phone && onOpenPalette && (
+          {onOpenPalette && (
             <MenuItem
               icon="search"
               onClick={() => {
@@ -774,7 +750,7 @@ export function Header({
               Jump to…
             </MenuItem>
           )}
-          {phone && onOpenExplorer && (
+          {onOpenExplorer && (
             <MenuItem
               icon="folder"
               onClick={() => {
@@ -785,7 +761,7 @@ export function Header({
               File explorer
             </MenuItem>
           )}
-          {phone && agent.reviewersPanel && (
+          {agent.reviewersPanel && (
             <MenuItem
               icon="user"
               onClick={() => {
@@ -796,7 +772,7 @@ export function Header({
               {agent.reviewersPanel.open ? 'Hide reviewer agents' : 'Reviewer agents at work'}
             </MenuItem>
           )}
-          {phone && agent.onAddReviewer && (
+          {agent.onAddReviewer && (
             <MenuItem
               icon="plus"
               onClick={() => {
@@ -807,174 +783,37 @@ export function Header({
               Add reviewer agents
             </MenuItem>
           )}
-          {phone && (onOpenPalette || agent.reviewersPanel) && <MenuSep />}
-          {phone?.view && (
+          {(onOpenPalette || agent.reviewersPanel) && <MenuSep />}
+          {phone.view && (
             <>
               {phone.view(close)}
               <MenuSep />
             </>
           )}
-          {onSetTheme && (
-            <>
-              <MenuLabel>Theme</MenuLabel>
-              <MenuItem
-                icon="display"
-                checked={theme === 'system'}
-                onClick={() => {
-                  close()
-                  onSetTheme('system')
-                }}
-              >
-                System
-              </MenuItem>
-              <MenuItem
-                icon="sun"
-                checked={theme === 'light'}
-                onClick={() => {
-                  close()
-                  onSetTheme('light')
-                }}
-              >
-                Light
-              </MenuItem>
-              <MenuItem
-                icon="moon"
-                checked={theme === 'dark'}
-                onClick={() => {
-                  close()
-                  onSetTheme('dark')
-                }}
-              >
-                Dark
-              </MenuItem>
-            </>
-          )}
-          {onSetCritter && (
-            <>
-              {onSetTheme && <MenuSep />}
-              <MenuItem
-                icon="sparkle"
-                checked={critter}
-                onClick={() => {
-                  close()
-                  onSetCritter(!critter)
-                }}
-              >
-                Animations
-              </MenuItem>
-            </>
-          )}
-          {onShowVoice && (
-            <>
-              {(onSetTheme || onSetCritter) && <MenuSep />}
-              <MenuItem
-                icon="chat"
-                onClick={() => {
-                  close()
-                  onShowVoice()
-                }}
-              >
-                Voice
-              </MenuItem>
-            </>
-          )}
-          {onShowLayers && (
-            <>
-              {(onSetTheme || onSetCritter || onShowVoice) && <MenuSep />}
-              <MenuItem
-                icon="list"
-                onClick={() => {
-                  close()
-                  onShowLayers()
-                }}
-              >
-                Layers presets
-              </MenuItem>
-            </>
-          )}
-          {onShowReviewers && (
-            <MenuItem
-              icon="user"
-              onClick={() => {
-                close()
-                onShowReviewers()
-              }}
-            >
-              Reviewer agents
-            </MenuItem>
-          )}
-          {onSetLayersAtOpen && (
-            <>
-              {(onSetTheme || onSetCritter || onShowVoice || onShowLayers || onShowReviewers) && (
-                <MenuSep />
-              )}
-              <MenuLabel>Layer a new review</MenuLabel>
-              {LAYERS_AT_OPEN_CHOICES.map(({ value, label, tip }) => (
-                <MenuItem
-                  key={value}
-                  checked={layersAtOpen === value}
-                  title={tip}
-                  onClick={() => {
-                    close()
-                    onSetLayersAtOpen(value)
-                  }}
-                >
-                  {label}
-                </MenuItem>
-              ))}
-            </>
-          )}
-          {onShowShortcuts && (
-            <>
-              {(onSetTheme || onSetCritter || onShowVoice || onShowLayers) && <MenuSep />}
-              <MenuItem
-                icon="keys"
-                kbd="?"
-                onClick={() => {
-                  close()
-                  onShowShortcuts()
-                }}
-              >
-                Shortcuts
-              </MenuItem>
-            </>
-          )}
-          {onShowPrivacy && (
-            <>
-              {(onSetTheme || onSetCritter || onShowVoice || onShowLayers || onShowShortcuts) && (
-                <MenuSep />
-              )}
-              <MenuItem
-                icon="lock"
-                onClick={() => {
-                  close()
-                  onShowPrivacy()
-                }}
-              >
-                Privacy
-              </MenuItem>
-            </>
-          )}
-          {(onSetTheme ||
-            onSetCritter ||
-            onShowVoice ||
-            onShowLayers ||
-            onShowShortcuts ||
-            onShowPrivacy) && <MenuSep />}
           <MenuItem
-            icon="star"
+            icon="gear"
             onClick={() => {
               close()
-              openGithub()
+              onOpenSettings?.()
             }}
           >
-            Star on GitHub
+            Settings
           </MenuItem>
         </>
       )}
     </Menu>
+  ) : (
+    <button
+      type="button"
+      className="btn btn-ghost btn-icon"
+      aria-label="Settings"
+      data-tip="Settings"
+      onClick={onOpenSettings}
+    >
+      <Icon name="gear" />
+    </button>
   )
-  // The menu, with its callout when there is one: the button lit, a card
+  // The button, with its callout when there is one: the button lit, a card
   // under it pointing up at it.
   const settingsSlot = (
     <span
@@ -982,7 +821,7 @@ export function Header({
       data-hint={hint ? '' : undefined}
       onClickCapture={hint ? hint.onDismiss : undefined}
     >
-      {settingsMenu}
+      {settingsButton}
       {hint && (
         <span className="settings-callout" role="status">
           <span>{hint.text}</span>
@@ -1099,6 +938,7 @@ export function Header({
       </span>
       {changeset.pr && <PrChips pr={changeset.pr} />}
       <Comparison changeset={changeset} />
+      {/* Left of the gap is where you are: the place, and how far through. */}
       {bar}
       {agent.presence && critter ? (
         <CritterTrack
@@ -1117,6 +957,32 @@ export function Header({
         </span>
       ) : (
         <span className="grow" />
+      )}
+      {/* Right of it is what you can do, in three groups with the one main
+          action last: the tools that act on the page, the agents, finishing.
+          Spacing alone groups them: close within a group, the bar's gap between. */}
+      {view}
+      {onOpenExplorer && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon top-tool"
+          onClick={onOpenExplorer}
+          aria-label="File explorer"
+          data-tip="File explorer (⌘⇧E)"
+        >
+          <Icon name="folder" size="md" />
+        </button>
+      )}
+      {onOpenPalette && (
+        <button
+          type="button"
+          className="btn btn-ghost btn-icon top-tool"
+          onClick={onOpenPalette}
+          aria-label="Jump to a layer, file, thread or action"
+          data-tip="Jump to… (⌘K)"
+        >
+          <Icon name="search" size="md" />
+        </button>
       )}
       {agent.presence && (
         <PresenceChip
@@ -1141,28 +1007,6 @@ export function Header({
         onShow={agent.onShowReviewer}
         suggested={agent.reviewerSuggested}
       />
-      {onOpenExplorer && (
-        <button
-          type="button"
-          className="btn btn-ghost btn-icon"
-          onClick={onOpenExplorer}
-          aria-label="File explorer"
-          data-tip="File explorer (⌘⇧E)"
-        >
-          <Icon name="folder" size="md" />
-        </button>
-      )}
-      {onOpenPalette && (
-        <button
-          type="button"
-          className="btn btn-ghost btn-icon"
-          onClick={onOpenPalette}
-          aria-label="Jump to a layer, file, thread or action"
-          data-tip="Jump to… (⌘K)"
-        >
-          <Icon name="search" size="md" />
-        </button>
-      )}
       {onFinishReview && (
         <button
           type="button"

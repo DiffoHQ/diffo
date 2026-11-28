@@ -52,8 +52,11 @@ export function PaneBar({
   docked = false,
 }: {
   /** Drawn in the shell's top bar instead of at the pane's own top: the same
-   * controls, with the filters and the layout folded into one View menu. */
-  docked?: boolean
+   * controls, with the filters and the layout folded into one View menu. The
+   * top bar keeps its tools apart from where you are, so it asks for the two
+   * parts separately: `progress` is everything but the View menu, `view` is
+   * the View menu alone. */
+  docked?: boolean | 'progress' | 'view'
   navHidden?: boolean
   onToggleNav?: () => void
   left: number
@@ -65,8 +68,10 @@ export function PaneBar({
   /** Where `j`/`k` stand, 1-based; 0 when no hunk is selected. */
   hunkAt?: number
   hunkCount?: number
-  /** In layer mode the burndown reads the active layer, and a pager sits at
-   * the end of the bar. */
+  /** In layer mode the burndown reads the active layer. The pane's own bar
+   * names the layer and ends in a pager; docked in the top bar it does
+   * neither, to keep that bar short: the page and the outline name the layer,
+   * and the Layers list and the [ and ] keys step through them. */
   layer?: PaneLayer
   /** The rail's typed filter. The pane obeys it, so the bar must say so — with the
    * rail collapsed this chip is the only trace of why files are missing. */
@@ -125,6 +130,25 @@ export function PaneBar({
       <Icon name="x" size="sm" />
     </button>
   )
+  const viewMenu = (
+    <ViewMenu
+      layer={layer !== undefined}
+      done={done}
+      hideReviewed={hideReviewed}
+      onHideReviewed={onHideReviewed}
+      hideTests={hideTests}
+      onHideTests={onHideTests}
+      testCount={testCount}
+      onlyChanged={onlyChanged}
+      onOnlyChanged={onOnlyChanged}
+      changedCount={changedCount}
+      viewMode={viewMode}
+      onSetViewMode={onSetViewMode}
+      allCollapsed={allCollapsed}
+      onToggleCollapseAll={onToggleCollapseAll}
+    />
+  )
+  if (docked === 'view') return <div className="pane-bar pane-bar-top">{viewMenu}</div>
   return (
     <div className={`pane-bar${docked ? ' pane-bar-top' : ''}`}>
       {onToggleNav && (
@@ -140,14 +164,23 @@ export function PaneBar({
         </button>
       )}
       {fill !== null && (
-        <span className="prog-track prog-track-pane" aria-hidden="true">
+        <span
+          className="prog-track prog-track-pane"
+          aria-hidden="true"
+          title={docked && layer ? layer.title : undefined}
+        >
           <i style={{ width: `${Math.round(fill * 100)}%` }} />
         </span>
       )}
       {layer ? (
-        <span className="pane-left" title={layer.title}>
-          {layer.text}
-        </span>
+        // Docked in the top bar, the line is left out: the page's own heading
+        // and the lit row in the outline say which step this is, and the track
+        // keeps the progress.
+        !docked && (
+          <span className="pane-left" title={layer.title}>
+            {layer.text}
+          </span>
+        )
       ) : (
         <span className="pane-left" title={`${done} of ${total} files marked reviewed`}>
           {coverage}
@@ -178,22 +211,7 @@ export function PaneBar({
       {docked ? (
         <>
           {queryChip}
-          <ViewMenu
-            layer={layer !== undefined}
-            done={done}
-            hideReviewed={hideReviewed}
-            onHideReviewed={onHideReviewed}
-            hideTests={hideTests}
-            onHideTests={onHideTests}
-            testCount={testCount}
-            onlyChanged={onlyChanged}
-            onOnlyChanged={onOnlyChanged}
-            changedCount={changedCount}
-            viewMode={viewMode}
-            onSetViewMode={onSetViewMode}
-            allCollapsed={allCollapsed}
-            onToggleCollapseAll={onToggleCollapseAll}
-          />
+          {docked !== 'progress' && viewMenu}
         </>
       ) : (
         <>
@@ -262,7 +280,7 @@ export function PaneBar({
           </button>
         </>
       )}
-      {layer && (layer.prev || layer.next) && (
+      {layer && !docked && (layer.prev || layer.next) && (
         <>
           <span className="pane-sep" />
           <span className="ch-pager">

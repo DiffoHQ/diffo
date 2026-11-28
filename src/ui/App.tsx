@@ -71,7 +71,6 @@ import { LayerRail } from './components/LayerRail.js'
 import { LayerSource } from './components/LayerSource.js'
 import type { LayersAskInput } from './components/LayersAsk.js'
 import { LayersEmpty, type LayersEmptyState } from './components/LayersEmpty.js'
-import { LayersPresets } from './components/LayersPresets.js'
 import { LeftPanel } from './components/LeftPanel.js'
 import { LivingMark } from './components/LivingMark.js'
 import { Modal } from './components/Modal.js'
@@ -80,7 +79,6 @@ import { Nav, treeOrder } from './components/Nav.js'
 import { ViewMenuItems } from './components/PaneBar.js'
 import { PhoneLayerBar } from './components/PhoneLayerBar.js'
 import { PhoneOutline } from './components/PhoneOutline.js'
-import { Privacy } from './components/Privacy.js'
 import {
   ControlsBar,
   type ElsewhereStep,
@@ -91,7 +89,7 @@ import {
   type ReviewComments,
   type ViewMode,
 } from './components/ReadingPane.js'
-import { ReviewerAgents, type ReviewerAgentsPick } from './components/ReviewerAgents.js'
+import { type SettingsSection, SettingsWindow } from './components/SettingsWindow.js'
 import { Shortcuts } from './components/Shortcuts.js'
 import { PlanStrip } from './components/Strips.js'
 import { SubmitReview } from './components/SubmitReview.js'
@@ -99,7 +97,6 @@ import { type JumpTarget, SymbolHoverLayer } from './components/SymbolHover.js'
 import { TelemetryNotice } from './components/TelemetryNotice.js'
 import { ThreadRail } from './components/ThreadRail.js'
 import { type ReviewActions, ThreadFocusContext } from './components/Threads.js'
-import { Voice } from './components/Voice.js'
 import { useCritter } from './critterPref.js'
 import {
   closeTab,
@@ -711,21 +708,23 @@ function Review() {
     agentsAsk.current += 1
     setAgentsPanel({ ...(on !== undefined ? { on } : {}), n: agentsAsk.current })
   }, [])
-  // Reviewer agents: the quick Add dialog, or the page with every reviewer
-  // and role. One at a time; each can hand over to the other.
-  const [reviewerView, setReviewerView] = useState<
-    null | { kind: 'add'; roles?: readonly string[] } | { kind: 'page'; on?: ReviewerAgentsPick }
-  >(null)
+  // The quick Add reviewer agents dialog: open, and on which roles.
+  const [addReviewers, setAddReviewers] = useState<null | { roles?: readonly string[] }>(null)
+  // The Settings window: open, and on which section. The gear opens it, and so
+  // does everything that used to open a settings dialog of its own (the voice
+  // chip, the Layers tab's presets, Manage on the reviewer agents).
+  const [settingsOn, setSettingsOn] = useState<SettingsSection | null>(null)
+  const openSettings = useCallback((section: SettingsSection) => {
+    setAddReviewers(null)
+    setSettingsOn(section)
+  }, [])
   const [theme, setTheme] = useTheme()
   const [critter, setCritter] = useCritter()
   const telemetry = useTelemetry()
-  const [privacyOpen, setPrivacyOpen] = useState(false)
   const voicePref = useVoice()
-  const [voiceOpen, setVoiceOpen] = useState(false)
-  // Settings → Layers, and the chip on the Layers tab: the same dialog, which
-  // knows the open review (use a preset now, have the agent write one).
+  // Settings → Layers knows the open review (use a preset now, have the agent
+  // write one).
   const presetsPref = useLayersPresets()
-  const [layersDialog, setLayersDialog] = useState(false)
   const [panel, setPanel] = useState<PanelTab>('files')
   // The changeset map: a card in a comment, wherever an agent wrote a
   // ```changeset-map fence, opening the large map in a dialog. How it
@@ -1235,9 +1234,9 @@ function Review() {
             create: (anchor, text, intent, options) =>
               reviewActions.create(anchor, text, intent, { ...options, commit: commentCommit }),
           }),
-      editVoice: () => setVoiceOpen(true),
+      editVoice: () => openSettings('voice'),
     }),
-    [reviewActions, commentCommit],
+    [reviewActions, commentCommit, openSettings],
   )
   // The explorer holds the conversations about code outside the change.
   const explorerComments = useMemo(
@@ -2524,7 +2523,7 @@ function Review() {
                 id: 'a:reviewer',
                 group: 'Actions' as const,
                 label: 'Add a reviewer agent',
-                run: () => setReviewerView({ kind: 'add' }),
+                run: () => setAddReviewers({}),
               },
             ]
           : []),
@@ -2708,7 +2707,8 @@ function Review() {
       <div className={`layout${phone ? ' layout-phone' : ''}`}>
         <Header
           starAsk={starAsk}
-          bar={<ControlsBar controls={paneControls} docked />}
+          bar={<ControlsBar controls={paneControls} docked="progress" />}
+          view={<ControlsBar controls={paneControls} docked="view" />}
           {...(phone
             ? {
                 phone: {
@@ -2758,7 +2758,7 @@ function Review() {
             onInvite: () => setInviteOpen(true),
             ...(pr === null
               ? {
-                  onAddReviewer: () => setReviewerView({ kind: 'add' }),
+                  onAddReviewer: () => setAddReviewers({}),
                   onShowReviewer: (name?: string) => openAgents(name),
                   reviewersPanel: {
                     open: agentsPanel !== null,
@@ -2809,34 +2809,17 @@ function Review() {
             onOpenExplorer: () => toggleExplorer('header'),
           }}
           settings={{
-            theme,
-            onSetTheme: setTheme,
             critter,
-            onSetCritter: setCritter,
-            onShowVoice: () => setVoiceOpen(true),
-            onShowLayers: () => setLayersDialog(true),
+            // The callout says where auto layers went: the gear opens on them.
+            onOpen: () => openSettings(autoLayersOffNote ? 'layering' : 'appearance'),
             ...(autoLayersOffNote
               ? {
                   hint: {
-                    text: 'Auto layers are off for new reviews. Turn them back on here, under Layer a new review.',
+                    text: 'Auto layers are off for new reviews. Turn them back on in Settings, under Layer a new review.',
                     onDismiss: () => setAutoLayersOffNote(false),
                   },
                 }
               : {}),
-            ...(presetsPref.loaded
-              ? {
-                  layersAtOpen: layersAtOpen(presetsPref.settings),
-                  onSetLayersAtOpen: (atOpen: LayersAtOpen) =>
-                    void presetsPref.save(
-                      { ...presetsPref.settings, atOpen },
-                      { atOpenFrom: 'menu' },
-                    ),
-                }
-              : {}),
-            // Reviewer agents join branch and working-tree reviews only.
-            ...(pr === null ? { onShowReviewers: () => setReviewerView({ kind: 'page' }) } : {}),
-            ...(telemetry.status ? { onShowPrivacy: () => setPrivacyOpen(true) } : {}),
-            onShowShortcuts: () => setShortcutsOpen(true),
           }}
         />
         <div
@@ -2940,7 +2923,7 @@ function Review() {
                     note={layersNote}
                     sharedBy={review?.layers?.shared?.by}
                     onAsk={agentAttached ? requestLayers : undefined}
-                    onOpenPresets={() => setLayersDialog(true)}
+                    onOpenPresets={() => openSettings('presets')}
                     source={layerSwitch}
                   />
                 ) : (
@@ -2954,7 +2937,7 @@ function Review() {
                     onInvite={() => setInviteOpen(true)}
                     presets={layerPresets}
                     defaultPreset={presetDefault(presetsPref.settings)}
-                    onManagePresets={() => setLayersDialog(true)}
+                    onManagePresets={() => openSettings('presets')}
                     suggested={suggestedLayers}
                   />
                 )}
@@ -3090,8 +3073,8 @@ function Review() {
               key={agentsPanel.n}
               {...(agentsPanel.on !== undefined ? { focus: agentsPanel.on } : {})}
               threads={review?.threads ?? []}
-              onAdd={() => setReviewerView({ kind: 'add' })}
-              onManage={() => setReviewerView({ kind: 'page' })}
+              onAdd={() => setAddReviewers({})}
+              onManage={() => openSettings('reviewers')}
               onOpenThread={openThreadById}
             />
           )}
@@ -3159,58 +3142,68 @@ function Review() {
             onAcknowledge={telemetry.acknowledge}
           />
         )}
-        {privacyOpen && telemetry.status && (
-          <Privacy
-            status={telemetry.status}
-            onSetEnabled={telemetry.setEnabled}
-            onClose={() => setPrivacyOpen(false)}
-          />
-        )}
         <ArtifactViewer />
         {shortcutsOpen && <Shortcuts onClose={() => setShortcutsOpen(false)} />}
         {paletteOpen && (
           <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />
         )}
-        {voiceOpen && (
-          <Voice
-            voice={voicePref.voice}
-            onSave={voicePref.setVoice}
-            onClose={() => setVoiceOpen(false)}
-          />
-        )}
-        {layersDialog && (
-          <LayersPresets
-            settings={presetsPref.settings}
-            onSave={presetsPref.save}
-            review={
-              review
+        {settingsOn && (
+          <SettingsWindow
+            section={settingsOn}
+            onSection={setSettingsOn}
+            onClose={() => setSettingsOn(null)}
+            appearance={{ theme, onSetTheme: setTheme, critter, onSetCritter: setCritter }}
+            voice={{ voice: voicePref.voice, onSave: voicePref.setVoice }}
+            {...(telemetry.status
+              ? { privacy: { status: telemetry.status, onSetEnabled: telemetry.setEnabled } }
+              : {})}
+            {...(presetsPref.loaded
+              ? {
+                  layering: {
+                    atOpen: layersAtOpen(presetsPref.settings),
+                    onSetAtOpen: (atOpen: LayersAtOpen) =>
+                      void presetsPref.save(
+                        { ...presetsPref.settings, atOpen },
+                        { atOpenFrom: 'menu' },
+                      ),
+                  },
+                }
+              : {})}
+            presets={{
+              settings: presetsPref.settings,
+              onSave: presetsPref.save,
+              review: review
                 ? {
                     ...(presetUse ? { inUse: presetUse.id } : {}),
                     agentAttached,
                     onUse: (id) => requestLayers({ preset: id }),
                   }
-                : undefined
-            }
-            onClose={() => setLayersDialog(false)}
+                : undefined,
+            }}
+            // Reviewer agents join branch and working-tree reviews only.
+            {...(pr === null
+              ? {
+                  reviewers: {
+                    agentAttached: presence !== 'waiting',
+                    onAdd: (roles: readonly string[]) => {
+                      setSettingsOn(null)
+                      setAddReviewers({ roles })
+                    },
+                  },
+                }
+              : {})}
+            onShowShortcuts={() => setShortcutsOpen(true)}
           />
         )}
-        {reviewerView?.kind === 'add' && (
+        {addReviewers && (
           <InviteReviewer
             agentAttached={presence !== 'waiting'}
             {...(review?.reviewerSuggested ? { suggested: review.reviewerSuggested } : {})}
             {...(review?.reviewerSet ? { picked: review.reviewerSet } : {})}
-            {...(reviewerView.roles !== undefined ? { preselect: reviewerView.roles } : {})}
-            onManage={() => setReviewerView({ kind: 'page' })}
+            {...(addReviewers.roles !== undefined ? { preselect: addReviewers.roles } : {})}
+            onManage={() => openSettings('reviewers')}
             onStarted={() => openAgents()}
-            onClose={() => setReviewerView(null)}
-          />
-        )}
-        {reviewerView?.kind === 'page' && (
-          <ReviewerAgents
-            {...(reviewerView.on ? { initial: reviewerView.on } : {})}
-            agentAttached={presence !== 'waiting'}
-            onAdd={(roles) => setReviewerView({ kind: 'add', roles })}
-            onClose={() => setReviewerView(null)}
+            onClose={() => setAddReviewers(null)}
           />
         )}
         {inviteOpen && (

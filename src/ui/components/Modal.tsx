@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './Icon.js'
 
@@ -33,6 +33,34 @@ export function holdEscape(name: string): { isTop: () => boolean; release: () =>
   }
 }
 
+/** What the Settings window gives a section: where the section leaves its
+ * own way out, so the window's X, scrim and Escape ask the section first. */
+export interface ModalEmbed {
+  setClose: (close: (() => void) | null) => void
+}
+
+/** Set around a section of the Settings window. A dialog rendered under it is
+ * drawn in the window's pane, not over the page. */
+export const EmbedContext = createContext<ModalEmbed | null>(null)
+
+/** True for a dialog drawn as a section of the Settings window. */
+export function useEmbedded(): boolean {
+  return useContext(EmbedContext) !== null
+}
+
+interface ModalProps {
+  title: string
+  badge?: ReactNode
+  wide?: boolean
+  /** No head of its own: the X sits in the corner, and what is inside brings
+   * the title (the Settings window, whose every section has one). */
+  bare?: boolean
+  className?: string
+  footer?: ReactNode
+  onClose: () => void
+  children: ReactNode
+}
+
 /**
  * Every dialog in the app, so none of them can be missing a way out again.
  *
@@ -43,24 +71,55 @@ export function holdEscape(name: string): { isTop: () => boolean; release: () =>
  * The backdrop portals to <body>: a caller inside a sticky header or scroll pane
  * sits in a stacking context that would trap the scrim underneath the app chrome.
  * Clicks still bubble through the React tree, so callers keep their guards.
+ *
+ * As a section of the Settings window (see `EmbedContext`) the same dialog is
+ * its title, body and foot in the window's pane: the window is the dialog.
  */
-export function Modal({
+export function Modal(props: ModalProps) {
+  const embed = useContext(EmbedContext)
+  return embed ? <Section {...props} embed={embed} /> : <Overlay {...props} />
+}
+
+function Section({
   title,
   badge,
-  wide = false,
   className,
   footer,
   onClose,
   children,
-}: {
-  title: string
-  badge?: ReactNode
-  wide?: boolean
-  className?: string
-  footer?: ReactNode
-  onClose: () => void
-  children: ReactNode
-}) {
+  embed,
+}: ModalProps & { embed: ModalEmbed }) {
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  useEffect(() => {
+    embed.setClose(() => onCloseRef.current())
+    return () => embed.setClose(null)
+  }, [embed])
+  return (
+    <section className={`modal-embed${className ? ` ${className}` : ''}`} aria-label={title}>
+      {/* A confirm the section opens is a dialog of its own, over the window. */}
+      <EmbedContext.Provider value={null}>
+        <div className="modal-head">
+          <h3>{title}</h3>
+          {badge}
+        </div>
+        <div className="modal-body">{children}</div>
+        {footer && <div className="modal-foot">{footer}</div>}
+      </EmbedContext.Provider>
+    </section>
+  )
+}
+
+function Overlay({
+  title,
+  badge,
+  wide = false,
+  bare = false,
+  className,
+  footer,
+  onClose,
+  children,
+}: ModalProps) {
   const panel = useRef<HTMLDivElement>(null)
   // Callers pass an inline `onClose`, so it's a new function every parent render.
   // Read it through a ref, keeping the effect's deps empty — otherwise it re-ran on
@@ -131,19 +190,31 @@ export function Modal({
         ref={panel}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal-head">
-          <h3>{title}</h3>
-          {badge}
+        {bare ? (
           <button
             type="button"
-            className="ghb"
+            className="ghb modal-x"
             aria-label="Close"
             data-tip="Close"
             onClick={onClose}
           >
             <Icon name="x" size="sm" />
           </button>
-        </div>
+        ) : (
+          <div className="modal-head">
+            <h3>{title}</h3>
+            {badge}
+            <button
+              type="button"
+              className="ghb"
+              aria-label="Close"
+              data-tip="Close"
+              onClick={onClose}
+            >
+              <Icon name="x" size="sm" />
+            </button>
+          </div>
+        )}
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </div>

@@ -78,30 +78,13 @@ describe('Header', () => {
   })
 
   describe('nothing here changes what is on screen', () => {
-    it('does not offer the diff layout — that is the pane bar’s', () => {
-      render(
-        <Header changeset={changeset()} settings={{ theme: 'system', onSetTheme: () => {} }} />,
-      )
-      fireEvent.click(screen.getByLabelText('Settings'))
-      expect(screen.queryByText('Split diff')).toBeNull()
-      expect(screen.queryByText('Unified diff')).toBeNull()
-    })
-
     it('does not offer fold-all, and keeps Settings as its only icon', () => {
       const { container } = render(<Header changeset={changeset()} />)
       expect(screen.queryByLabelText(/Collapse all files/)).toBeNull()
       expect(screen.queryByLabelText(/Expand all files/)).toBeNull()
-      // Settings sits inside its own menu wrapper; the bar itself owns no bare icons.
+      // Settings sits inside its own wrapper; the bar itself owns no bare icons.
       expect(container.querySelectorAll('.top > .btn-icon')).toHaveLength(0)
       expect(screen.getByLabelText('Settings')).toBeTruthy()
-    })
-
-    it('does not offer Add a note', () => {
-      render(
-        <Header changeset={changeset()} settings={{ theme: 'system', onSetTheme: () => {} }} />,
-      )
-      fireEvent.click(screen.getByLabelText('Settings'))
-      expect(screen.queryByText('Add a note')).toBeNull()
     })
 
     it('states no coverage — the count lives on the pane bar and the rail', () => {
@@ -140,112 +123,44 @@ describe('Header', () => {
     })
   })
 
-  describe('the ⋯ is settings, not actions', () => {
-    it('ends with Star on GitHub, opening the repo in a new tab', () => {
-      const open = vi.spyOn(window, 'open').mockReturnValue(null)
-      render(<Header changeset={changeset()} />)
-      fireEvent.click(screen.getByLabelText('Settings'))
-      fireEvent.click(screen.getByText('Star on GitHub'))
-      expect(open).toHaveBeenCalledWith(
-        'https://github.com/DiffoHQ/diffo',
-        '_blank',
-        'noopener,noreferrer',
-      )
-      open.mockRestore()
+  describe('the gear', () => {
+    it('opens the Settings window, and is no menu of its own', () => {
+      const onOpen = vi.fn()
+      const { container } = render(<Header changeset={changeset()} settings={{ onOpen }} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+      expect(onOpen).toHaveBeenCalledOnce()
+      expect(container.querySelector('.menu-panel')).toBeNull()
     })
 
-    it('offers the theme trio, current choice marked', () => {
-      const onSetTheme = vi.fn()
-      render(<Header changeset={changeset()} settings={{ theme: 'system', onSetTheme }} />)
-      fireEvent.click(screen.getByLabelText('Settings'))
-      expect(screen.getByText('Theme')).toBeTruthy()
-      expect(screen.getByText('System').closest('button')!.getAttribute('aria-checked')).toBe(
-        'true',
-      )
-      expect(screen.getByText('Dark').closest('button')!.getAttribute('aria-checked')).toBe('false')
-      fireEvent.click(screen.getByText('Dark'))
-      expect(onSetTheme).toHaveBeenCalledWith('dark')
-    })
-
-    it('holds appearance and help, and nothing that acts on the review', () => {
+    it('is a menu on a phone, carrying what the header dropped, Settings last', () => {
+      const onOpen = vi.fn()
       const { container } = render(
         <Header
           changeset={changeset()}
-          settings={{ theme: 'system', onSetTheme: () => {}, onShowShortcuts: () => {} }}
+          phone={{ kicker: 'Layer 1', title: 'The header' }}
+          review={{ onOpenPalette: () => {} }}
+          settings={{ onOpen }}
         />,
       )
-      fireEvent.click(screen.getByLabelText('Settings'))
-      expect(screen.queryByText(/Clear threads/)).toBeNull()
-      expect(container.querySelector('.menu-item-danger')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
       const items = [...container.querySelectorAll('.menu-item-label')].map((b) => b.textContent)
-      expect(items).toEqual(['System', 'Light', 'Dark', 'Shortcuts', 'Star on GitHub'])
+      expect(items).toEqual(['Jump to…', 'Settings'])
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Settings' }))
+      expect(onOpen).toHaveBeenCalledOnce()
     })
 
-    it('switches the companion, its state marked', () => {
-      const onSetCritter = vi.fn()
-      render(<Header changeset={changeset()} settings={{ critter: true, onSetCritter }} />)
-      fireEvent.click(screen.getByLabelText('Settings'))
-      const item = screen.getByText('Animations').closest('button')!
-      expect(item.getAttribute('aria-checked')).toBe('true')
-      fireEvent.click(item)
-      expect(onSetCritter).toHaveBeenCalledWith(false)
-    })
-
-    it('opens the Voice dialog from its own item', () => {
-      const onShowVoice = vi.fn()
+    it('dismisses its callout when it opens', () => {
+      const onDismiss = vi.fn()
       render(
-        <Header changeset={changeset()} settings={{ onShowVoice, onShowShortcuts: () => {} }} />,
+        <Header
+          changeset={changeset()}
+          settings={{ onOpen: () => {}, hint: { text: 'Auto layers are off', onDismiss } }}
+        />,
       )
-      fireEvent.click(screen.getByLabelText('Settings'))
-      fireEvent.click(screen.getByText('Voice').closest('button')!)
-      expect(onShowVoice).toHaveBeenCalled()
+      expect(screen.getByRole('status').textContent).toContain('Auto layers are off')
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+      expect(onDismiss).toHaveBeenCalled()
     })
-
-    it('closes on Escape even with an item focused', () => {
-      const { container } = render(
-        <Header changeset={changeset()} settings={{ onShowShortcuts: () => {} }} />,
-      )
-      fireEvent.click(screen.getByLabelText('Settings'))
-      const item = screen.getByText('Shortcuts').closest('button')!
-      item.focus()
-      fireEvent.keyDown(item, { key: 'Escape' })
-      expect(container.querySelector('.menu-panel')).toBeNull()
-    })
-  })
-
-  it('counts unsent comments on the finish action', () => {
-    render(
-      <Header changeset={changeset()} review={{ onFinishReview: () => {}, openComments: 3 }} />,
-    )
-    expect(screen.getByText('Finish review (3)')).toBeTruthy()
-  })
-
-  it('leaves the file list to the pane bar, and nothing precedes the wordmark', () => {
-    const { container } = render(<Header changeset={changeset()} />)
-    expect(screen.queryByLabelText(/the file list/)).toBeNull()
-    expect(container.querySelector('.top')?.firstElementChild?.className).toBe('mark')
-  })
-
-  it('says where you are once: the branch and worktree ride in the hover, never as more chips', () => {
-    const { unmount } = render(<Header changeset={changeset()} />)
-    const line = document.querySelector('.cmp')!
-    expect(line.querySelector('.repo')!.textContent).toBe('Diffo')
-    expect(line.getAttribute('title')).toContain('on branch main')
-    expect(line.getAttribute('title')).not.toContain('worktree')
-    unmount()
-
-    render(
-      <Header
-        changeset={changeset({
-          repo: { path: '/tmp/demo', name: 'botify', branch: 'fix/scope', worktree: 'wt-fix' },
-        })}
-      />,
-    )
-    const line2 = document.querySelector('.cmp')!
-    expect(screen.getByText('botify')).toBeTruthy()
-    expect(line2.getAttribute('title')).toContain("linked worktree 'wt-fix'")
-    expect(line2.getAttribute('title')).toContain('on branch fix/scope')
-    expect(document.querySelector('.where-bit')).toBeNull()
   })
 
   it('the companion roams the header gap while an agent is in play, and leaves when switched off', () => {
@@ -257,7 +172,7 @@ describe('Header', () => {
       <Header
         changeset={changeset()}
         agent={{ presence: 'listening' }}
-        settings={{ critter: false, onSetCritter: () => {} }}
+        settings={{ critter: false }}
       />,
     )
     expect(off.container.querySelector('.critter')).toBeNull()
@@ -558,18 +473,6 @@ describe('Header — reviewer agents', () => {
     )
     fireEvent.click(button)
     expect(onAddReviewer).toHaveBeenCalledOnce()
-  })
-
-  it('Settings opens the reviewer agents page, where there can be reviewers', () => {
-    const onShowReviewers = vi.fn()
-    render(<Header changeset={changeset()} settings={{ onShowReviewers }} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Reviewer agents' }))
-    expect(onShowReviewers).toHaveBeenCalledOnce()
-    cleanup()
-    render(<Header changeset={changeset()} settings={{}} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(screen.queryByRole('menuitem', { name: 'Reviewer agents' })).toBeNull()
   })
 
   it('offers a way to add one, where one can join', () => {

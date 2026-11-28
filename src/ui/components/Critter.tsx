@@ -52,6 +52,9 @@ const HURRY = 110
 const HOP_MS = 560
 /** Below this much floor (px) there is nowhere to walk, so it stays home. */
 const ROOM = 64
+/** Below this much floor (px) the star ask does not fit beside the critter: it
+ * would sit over the bar's own controls, so it waits for a wider window. */
+const ASK_ROOM = 280
 /** The body's box inside the walking figure, in px at SIZE: x, y and width. The
  * chip's face is that box alone, so these line the two up for the hop. */
 const BODY_X = (SIZE * 3) / 24
@@ -382,7 +385,8 @@ export function CritterTrack({
   const maxRef = useRef(max)
   maxRef.current = max
   const measured = width > 0
-  const asking = starAsk !== undefined
+  // Unmeasured, it is taken to fit: the ask fades in late, after the measure.
+  const asking = starAsk !== undefined && (!measured || width >= ASK_ROOM)
   // Asking wakes it even with no agent about: the ask is its one line of its own.
   const stayHome = (presence === 'waiting' && !asking) || max < ROOM || reducedMotion()
 
@@ -633,7 +637,7 @@ export function CritterTrack({
           {...(onPal ? { onClick: () => onPal(pal.name) } : {})}
         />
       ))}
-      {starAsk && (
+      {starAsk && asking && (
         <StarBubble
           ask={starAsk}
           onStar={() => {
