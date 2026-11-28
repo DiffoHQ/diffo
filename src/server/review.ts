@@ -591,6 +591,7 @@ export class ReviewStore {
       title,
       layers,
       layersSuggested,
+      layersSkipped,
       reviewers,
       reviewerSuggested,
       reviewerSet,
@@ -602,6 +603,7 @@ export class ReviewStore {
       !title &&
       !layers &&
       !layersSuggested &&
+      !layersSkipped &&
       !reviewers &&
       !reviewerSuggested &&
       !reviewerSet
@@ -615,6 +617,7 @@ export class ReviewStore {
       // The plan described the round that ended; the next one is outlined afresh.
       layers: _layers,
       layersSuggested: _suggested,
+      layersSkipped: _skipped,
       // A seat belongs to the round: the next one's reviewers join again.
       reviewers: _reviewers,
       reviewerSuggested: _reviewerSuggested,
@@ -638,7 +641,12 @@ export class ReviewStore {
    */
   setLayers(
     items: readonly LayerInput[],
-    follows: { preset?: LayersPresetUse; note?: string; shared?: SharedLayersFrom } = {},
+    follows: {
+      preset?: LayersPresetUse
+      note?: string
+      shared?: SharedLayersFrom
+      draft?: boolean
+    } = {},
   ): Layers {
     const kept = new Map((this.state.layers?.items ?? []).map((l) => [l.title, l.id]))
     const layers: Layers = {
@@ -647,8 +655,10 @@ export class ReviewStore {
       ...(follows.preset ? { preset: follows.preset } : {}),
       ...(follows.note ? { note: follows.note } : {}),
       ...(follows.shared ? { shared: follows.shared } : {}),
+      ...(follows.draft ? { draft: true as const } : {}),
     }
-    const { layersSuggested: prior, ...rest } = this.state
+    // Layers answer a skip as they answer a suggestion: the change got them.
+    const { layersSuggested: prior, layersSkipped: _skipped, ...rest } = this.state
     const picked = follows.preset?.picked ? follows.preset : undefined
     const suggested = picked
       ? {
@@ -715,6 +725,23 @@ export class ReviewStore {
     }
     this.commit()
     return true
+  }
+
+  /** The agent, asked for layers at open, judged this change reads fine
+   * without them: its line on why. Refused once layers exist. */
+  skipLayers(reason: string): boolean {
+    if (this.state.layers) return false
+    this.state = { ...this.state, layersSkipped: { reason } }
+    this.commit()
+    return true
+  }
+
+  /** The reviewer asked for layers anyway: the skip has been answered. */
+  clearLayersSkipped(): void {
+    if (!this.state.layersSkipped) return
+    const { layersSkipped: _skipped, ...rest } = this.state
+    this.state = rest
+    this.commit()
   }
 
   /** The agent's name for this changeset, carried by its poll. The newest one
@@ -1123,6 +1150,9 @@ export function parseReview(raw: string): ReviewState | null {
   const title = normalizeTitle(parsed.title)
   const layers = normalizeLayers(parsed.layers, now)
   const layersSuggested = normalizeSuggested(parsed.layersSuggested)
+  const skipReason = parseSuggestReason(
+    (parsed.layersSkipped as { reason?: unknown } | null)?.reason,
+  )
   const pr = normalizePr(parsed.pr)
   const reviewers = normalizeReviewers(parsed.reviewers, now)
   const suggestedRole = storedName((parsed.reviewerSuggested as { role?: unknown } | null)?.role)
@@ -1154,6 +1184,7 @@ export function parseReview(raw: string): ReviewState | null {
       : {}),
     ...(landed ? { landed } : {}),
     ...(layers ? { layers } : {}),
+    ...(skipReason && !layers ? { layersSkipped: { reason: skipReason } } : {}),
     // Next to layers a suggestion is answered, whatever the file says: it is
     // kept for what it names, and no longer nudges.
     ...(layersSuggested
@@ -1225,6 +1256,7 @@ function normalizeLayers(value: unknown, now: string): Layers | null {
     ...(use.ok && use.use ? { preset: use.use } : {}),
     ...(note ? { note } : {}),
     ...(shared ? { shared } : {}),
+    ...(l.draft === true ? { draft: true as const } : {}),
   }
 }
 

@@ -505,6 +505,19 @@ describe('parseCliArgs — layers', () => {
     expect(parseCliArgs(['layers', '--suggest', 'a', 'b'])).toMatchObject({ kind: 'error' })
   })
 
+  it('--skip needs its one reason, and takes nothing else', () => {
+    expect(parseCliArgs(['layers', '--skip', 'one small fix\nmore'])).toEqual({
+      kind: 'layers',
+      source: { kind: 'skip', reason: 'one small fix' },
+    })
+    expect(parseCliArgs(['layers', '--skip'])).toMatchObject({ kind: 'error' })
+    expect(parseCliArgs(['layers', '--skip', ' '])).toMatchObject({ kind: 'error' })
+    expect(parseCliArgs(['layers', '--skip', 'x', '--suggest'])).toMatchObject({ kind: 'error' })
+    expect(parseCliArgs(['layers', '--skip', 'x', '--preset', 'concept'])).toMatchObject({
+      kind: 'error',
+    })
+  })
+
   it('--suggest may name the preset that fits; a post never takes --preset', () => {
     expect(
       parseCliArgs(['layers', '--suggest', 'mostly plumbing', '--preset', 'importance']),
@@ -539,14 +552,18 @@ describe('parseCliArgs — layers', () => {
     expect(HELP_TEXT).toContain('layers')
   })
 
-  it('help agent starts the poll before the guide, and teaches layers after both', () => {
+  it('help agent starts the poll first, then the layers the open asks for, then the guide', () => {
     const page = helpFor('agent')
     const listen = page.indexOf('2. Listen')
-    const guide = page.indexOf('3. Guide')
+    const atOpen = page.indexOf('3. Layers at open')
+    const guide = page.indexOf('3b. Guide')
     const layers = page.indexOf('4. Layers')
     expect(listen).toBeGreaterThan(-1)
-    expect(guide).toBeGreaterThan(listen)
+    expect(atOpen).toBeGreaterThan(listen)
+    expect(guide).toBeGreaterThan(atOpen)
     expect(layers).toBeGreaterThan(guide)
+    expect(page).toContain('diffo layers --skip')
+    expect(page).toContain('"draft": true')
     // The poll is the one step with no later surface: it starts in the open's
     // own response, and an open review with nobody polling is named as broken.
     expect(page).toMatch(/in this same response, right after sharing the URL/)

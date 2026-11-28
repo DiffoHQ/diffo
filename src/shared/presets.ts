@@ -45,6 +45,24 @@ export interface LayersPresetSettings {
   disabled: string[]
   /** `AGENT_PICKS`, or a preset id. */
   default: string
+  /** When the agent layers a review it opens (see `LayersAtOpen`). Absent is
+   * the default, `auto`. */
+  atOpen?: LayersAtOpen
+}
+
+/**
+ * When the layers are written. `auto`: the open hands the agent a layers ask,
+ * and the agent layers every change that reads better in order, saying why
+ * when it skips one. `always`: the same, with no skipping. `request`: only
+ * when the reviewer asks, from the Layers tab — the agent at most suggests.
+ */
+export type LayersAtOpen = 'auto' | 'always' | 'request'
+export const LAYERS_AT_OPEN: readonly LayersAtOpen[] = ['auto', 'always', 'request']
+export const LAYERS_AT_OPEN_DEFAULT: LayersAtOpen = 'auto'
+
+/** The setting, defaulted. */
+export function layersAtOpen(settings: Pick<LayersPresetSettings, 'atOpen'>): LayersAtOpen {
+  return settings.atOpen ?? LAYERS_AT_OPEN_DEFAULT
 }
 
 /** The default's "let the agent choose" value — not a preset. */
@@ -169,7 +187,19 @@ export function parsePresetSettings(
   if (typeof def !== 'string' || (def !== AGENT_PICKS && !known.has(def))) {
     return { ok: false, error: `"default" must be "${AGENT_PICKS}" or a listed preset id` }
   }
-  return { ok: true, settings: { presets, disabled, default: def } }
+  const atOpen = s.atOpen
+  if (atOpen !== undefined && !LAYERS_AT_OPEN.includes(atOpen as LayersAtOpen)) {
+    return { ok: false, error: `"atOpen" must be one of ${LAYERS_AT_OPEN.join(', ')}` }
+  }
+  return {
+    ok: true,
+    settings: {
+      presets,
+      disabled,
+      default: def,
+      ...(atOpen !== undefined ? { atOpen: atOpen as LayersAtOpen } : {}),
+    },
+  }
 }
 
 /** The stored blob, or the defaults when there is none or it does not parse:

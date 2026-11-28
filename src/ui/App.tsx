@@ -11,7 +11,14 @@ import {
   useState,
 } from 'react'
 import { changedLineSpans } from '../shared/layers.js'
-import { AGENT_PICKS, activePresets, findPreset, presetDefault } from '../shared/presets.js'
+import {
+  AGENT_PICKS,
+  activePresets,
+  findPreset,
+  type LayersAtOpen,
+  layersAtOpen,
+  presetDefault,
+} from '../shared/presets.js'
 import {
   type Coverage,
   isDraft,
@@ -59,6 +66,7 @@ import { Header } from './components/Header.js'
 import { Icon, IconSprite } from './components/Icon.js'
 import { InviteAgent } from './components/InviteAgent.js'
 import { InviteReviewer } from './components/InviteReviewer.js'
+import { LayeringOverview } from './components/LayeringOverview.js'
 import { LayerRail } from './components/LayerRail.js'
 import { LayerSource } from './components/LayerSource.js'
 import type { LayersAskInput } from './components/LayersAsk.js'
@@ -244,6 +252,9 @@ function useLiveUpdates(): {
   /** The reviewer's layers request: parked for the next poll, in the agent's
    * hands, or none. */
   layersRequest: LayersRequest
+  /** The layers on their way came from the open itself, not from the
+   * reviewer asking (see `layersFromOpen` on the queue). */
+  layersFromOpen: boolean
   /** Which reviewer agents are connected (see ui/actors.ts). */
   reviewerStates: ReadonlyMap<string, ReviewerState>
   /** Roles a reviewer is on its way in: asked of the agent, not joined yet. */
@@ -258,6 +269,7 @@ function useLiveUpdates(): {
   const client = useQueryClient()
   const [presence, setPresence] = useState<Presence>('waiting')
   const [layersRequest, setLayersRequest] = useState<LayersRequest>(null)
+  const [layersFromOpen, setLayersFromOpen] = useState(false)
   const [reason, setReason] = useState<PresenceReason>('no-agent')
   const [since, setSince] = useState<number | null>(null)
   const [listening, setListening] = useState(false)
@@ -315,6 +327,7 @@ function useLiveUpdates(): {
           queued?: string[]
           answered?: string[]
           layers?: unknown
+          layersFromOpen?: unknown
         }
         const { state } = detail
         if (state === 'waiting' || state === 'listening' || state === 'working') {
@@ -326,6 +339,7 @@ function useLiveUpdates(): {
               ? detail.layers
               : null,
           )
+          setLayersFromOpen(detail.layersFromOpen === true)
           if (detail.reason) setReason(detail.reason)
           setSince(typeof detail.since === 'number' ? detail.since : null)
           setListening(detail.listening === true)
@@ -382,6 +396,7 @@ function useLiveUpdates(): {
     queuedOn,
     answeredOn,
     layersRequest,
+    layersFromOpen,
     reviewerStates,
     reviewersStarting,
     reviewerActivity,
@@ -460,6 +475,7 @@ function Review() {
     queuedOn,
     answeredOn,
     layersRequest,
+    layersFromOpen,
     reviewerStates,
     reviewersStarting,
     reviewerActivity,
@@ -1025,10 +1041,33 @@ function Review() {
     setCollapsed((prev) => new Set([...prev, ...paths]))
   }, [mechanicalKey])
 
-  // Layers, once posted, are the default tab — the one place to look.
+  // Layers are the default tab — the one place to look — once posted, and
+  // while the agent is writing them (the open asks for them, Settings → Layer
+  // a new review): the tab says so, and the draft lands where the reviewer
+  // already is. A tab the reviewer picked themselves is theirs: layers that
+  // land later never pull them off it. An agent that skipped the layers sends
+  // the review back to the files.
+  const pickedPanel = useRef(false)
+  const pickPanel = useCallback((view: PanelTab) => {
+    pickedPanel.current = true
+    setPanel(view)
+  }, [])
+  const layering = agentAttached && (layersRequest === 'queued' || layersRequest === 'outlining')
+  const layersSkipped = review?.layersSkipped?.reason
+  // Just turned auto layers off from the waiting screen: a callout from the
+  // Settings button says where to turn them back on, and steps aside on its
+  // own, or when the menu opens.
+  const [autoLayersOffNote, setAutoLayersOffNote] = useState(false)
   useEffect(() => {
-    if (layerMode) setPanel('layers')
-  }, [layerMode])
+    if (!autoLayersOffNote) return
+    const timer = setTimeout(() => setAutoLayersOffNote(false), 15000)
+    return () => clearTimeout(timer)
+  }, [autoLayersOffNote])
+  useEffect(() => {
+    if (pickedPanel.current) return
+    if (layerMode || layering) setPanel('layers')
+    else if (layersSkipped !== undefined) setPanel((p) => (p === 'layers' ? 'files' : p))
+  }, [layerMode, layering, layersSkipped])
 
   // Outline, or refresh: the click rides the delivery queue to the agent's
   // next poll, and the presence stream carries "outlining" back. Nothing to
@@ -1879,20 +1918,20 @@ function Review() {
       } else if (item.commitSha !== undefined) {
         // Like a layer thread: it sits on the commit's card, which only the
         // Layers tab read by commit draws.
-        setPanel('layers')
+        pickPanel('layers')
         setSourcePick('commits')
         if (item.commitSha !== activeCommit?.sha) goCommit(item.commitSha)
       } else if (item.layerId !== undefined) {
         // A layer thread's card lives on its layer's summary card, which only
         // the Layers view draws: go there, and to that layer.
-        setPanel('layers')
+        pickPanel('layers')
         setSourcePick('steps')
         const target = resolvedLayers.findIndex((l) => l.id === item.layerId)
         if (target !== -1 && layerKey(resolvedLayers[target]!) !== activeLayerKey) goLayer(target)
       } else if (item.path) {
         holdOpenRef.current = item.path
         // A thread on a file this commit did not touch is read on the Files tab.
-        if (inCommits && !activeCommitFiles!.some((f) => f.path === item.path)) setPanel('files')
+        if (inCommits && !activeCommitFiles!.some((f) => f.path === item.path)) pickPanel('files')
         const anchor = review?.threads.find((t) => t.id === item.threadId)?.anchor
         enterLayerFor(item.path, anchor?.kind === 'hunk' ? anchor.hunkId : undefined)
         revealFile(item.path)
@@ -1908,7 +1947,7 @@ function Review() {
         // to go to, the flat pane on the Files tab.
         if (inLayers && !onOverview) {
           if (hasOverview) goOverview()
-          else setPanel('files')
+          else pickPanel('files')
         }
         setRevealThreadId(item.threadId)
         setRevealNotesTick((t) => t + 1)
@@ -1946,6 +1985,7 @@ function Review() {
       activeCommit?.sha,
       goCommit,
       review?.threads,
+      pickPanel,
       explore,
     ],
   )
@@ -2082,7 +2122,7 @@ function Review() {
         // the rail collapsed or the Threads tab up. The tick lets Nav focus its
         // own input after the same commit that reveals it; a display:none input
         // swallows focus(), so focusing from here would be a race.
-        setPanel('files')
+        pickPanel('files')
         setNavHidden(false)
         setSearchFocusTick((t) => t + 1)
       } else if (action === 'next-unreviewed') {
@@ -2518,7 +2558,7 @@ function Review() {
               label: layer.number === null ? layer.title : `${layer.number}. ${layer.title}`,
               hint: `${layer.files.length} ${layer.files.length === 1 ? 'file' : 'files'}`,
               run: () => {
-                setPanel('layers')
+                pickPanel('layers')
                 setSourcePick('steps')
                 goLayer(index)
               },
@@ -2775,6 +2815,24 @@ function Review() {
             onSetCritter: setCritter,
             onShowVoice: () => setVoiceOpen(true),
             onShowLayers: () => setLayersDialog(true),
+            ...(autoLayersOffNote
+              ? {
+                  hint: {
+                    text: 'Auto layers are off for new reviews. Turn them back on here, under Layer a new review.',
+                    onDismiss: () => setAutoLayersOffNote(false),
+                  },
+                }
+              : {}),
+            ...(presetsPref.loaded
+              ? {
+                  layersAtOpen: layersAtOpen(presetsPref.settings),
+                  onSetLayersAtOpen: (atOpen: LayersAtOpen) =>
+                    void presetsPref.save(
+                      { ...presetsPref.settings, atOpen },
+                      { atOpenFrom: 'menu' },
+                    ),
+                }
+              : {}),
             // Reviewer agents join branch and working-tree reviews only.
             ...(pr === null ? { onShowReviewers: () => setReviewerView({ kind: 'page' }) } : {}),
             ...(telemetry.status ? { onShowPrivacy: () => setPrivacyOpen(true) } : {}),
@@ -2806,7 +2864,7 @@ function Review() {
           )}
           <LeftPanel
             view={panel}
-            onSetView={setPanel}
+            onSetView={pickPanel}
             fileCount={data.files.length}
             layerCount={layerMode ? layerCount : null}
             layersSuggested={
@@ -2876,6 +2934,7 @@ function Review() {
                     onRefresh={agentAttached ? () => requestLayers(standingAsk) : undefined}
                     onRemove={() => void reviewApi.removeLayers().catch(() => {})}
                     request={agentAttached ? layersRequest : null}
+                    draft={review?.layers?.draft === true}
                     preset={presetChip}
                     presets={layerPresets}
                     note={layersNote}
@@ -2887,6 +2946,10 @@ function Review() {
                 ) : (
                   <LayersEmpty
                     state={layersEmptyState}
+                    atOpenOff={
+                      presetsPref.loaded && layersAtOpen(presetsPref.settings) === 'request'
+                    }
+                    {...(layersSkipped !== undefined ? { skipped: layersSkipped } : {})}
                     onOutline={(ask) => requestLayers(ask)}
                     onInvite={() => setInviteOpen(true)}
                     presets={layerPresets}
@@ -2955,6 +3018,36 @@ function Review() {
             }}
           />
           <ReadingPane
+            {...(panel === 'layers' && layerSource !== 'commits' && !layerMode && layering
+              ? {
+                  cover: (
+                    <LayeringOverview
+                      files={data.files}
+                      state={layersRequest === 'queued' ? 'queued' : 'outlining'}
+                      onStartFiles={() => pickPanel('files')}
+                      onAskAgain={() => requestLayers(standingAsk)}
+                      onStop={() => void reviewApi.removeLayers().catch(() => {})}
+                      {...(presetsPref.loaded &&
+                      layersFromOpen &&
+                      layersAtOpen(presetsPref.settings) !== 'request'
+                        ? {
+                            // Off for new reviews. This one's layers are
+                            // already being written and still land, on the
+                            // Layers tab, while the files are up.
+                            onTurnOff: () => {
+                              void presetsPref.save(
+                                { ...presetsPref.settings, atOpen: 'request' },
+                                { atOpenFrom: 'waiting' },
+                              )
+                              pickPanel('files')
+                              setAutoLayersOffNote(true)
+                            },
+                          }
+                        : {})}
+                    />
+                  ),
+                }
+              : {})}
             files={visibleFiles}
             delta={delta}
             landed={landedNotice}

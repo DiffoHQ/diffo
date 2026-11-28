@@ -15046,6 +15046,415 @@ button.agents-row-open {
   }
 }
 
+/* ---------- layering: the wait before the layers land ---------- */
+
+/* The reading pane while the agent layers: a layer page — the real head and
+   file cards, by their own classes — with placeholders for the agent's words
+   and the change's files arriving card by card. A bar on top says where the
+   agent is and offers the files. */
+.lo-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--s-5);
+  margin-bottom: var(--s-6);
+  padding: var(--s-5) var(--s-5) var(--s-5) var(--s-6);
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+/* The bar's bottom edge: a sweep that never fills, the way the wait has no
+   known end. */
+.lo-bar::after {
+  content: "";
+  position: absolute;
+  /* Inset from the rounded corners: the bar no longer clips (its menu opens
+     out of it). */
+  left: 12px;
+  right: 12px;
+  bottom: -1px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--attn), transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  animation: lo-sweep 1.8s ease-in-out infinite;
+}
+
+.lo-bar[data-state="queued"]::after {
+  opacity: 0.35;
+}
+
+/* Three bars, stacking up one after another, then settling: a layer
+   building. */
+.lo-stack {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--attn-wash);
+}
+
+.lo-stack i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--attn);
+  animation: lo-stack 2.4s ease-in-out infinite;
+}
+
+.lo-stack i:nth-child(1) {
+  width: 70%;
+  animation-delay: 0.6s;
+}
+
+.lo-stack i:nth-child(2) {
+  width: 100%;
+  animation-delay: 0.3s;
+}
+
+.lo-stack i:nth-child(3) {
+  width: 85%;
+}
+
+.lo-bar[data-state="queued"] .lo-stack i {
+  animation: none;
+  opacity: 0.4;
+}
+
+.lo-bar-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.lo-bar-title {
+  font-size: var(--t-14);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.lo-bar-step {
+  font-size: var(--t-12);
+  color: var(--ink-3);
+}
+
+.lo-bar-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: none;
+}
+
+.lo-bar-files.btn {
+  gap: var(--s-2);
+}
+
+.lo-bar-off.btn {
+  color: var(--ink-3);
+}
+
+@keyframes lo-sweep {
+  from {
+    background-position: -40% 0;
+  }
+  to {
+    background-position: 140% 0;
+  }
+}
+
+@keyframes lo-stack {
+  0%,
+  15% {
+    opacity: 0.25;
+    transform: translateY(-3px);
+  }
+  35%,
+  80% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0.25;
+    transform: none;
+  }
+}
+
+/* A placeholder for words still being written: mixed from the ink, so it
+   shows on any card in either theme. */
+.lo-ghost {
+  display: block;
+  height: 10px;
+  border-radius: var(--r-sm);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ink) 8%, transparent) 25%,
+    color-mix(in srgb, var(--ink) 16%, transparent) 37%,
+    color-mix(in srgb, var(--ink) 8%, transparent) 63%
+  );
+  background-size: 400% 100%;
+  animation: shimmer 1.5s linear infinite;
+}
+
+.lo-head {
+  animation: lo-rise 380ms ease-out both;
+}
+
+.lo-head h2 {
+  display: flex;
+  align-items: center;
+  min-height: 1.4em;
+}
+
+.lo-ghost-title {
+  height: 18px;
+}
+
+.lo-about {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  padding: var(--s-2) 0;
+}
+
+.lo-ghost-pill {
+  display: inline-block;
+  width: 190px;
+  height: 22px;
+  border-radius: 11px;
+}
+
+.lo-ghost-pill-short {
+  width: 150px;
+}
+
+.lo-head .ch-head-order {
+  gap: var(--s-5);
+}
+
+/* A file card arriving in the layer. */
+.lo-file {
+  animation: lo-drop 420ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+}
+
+.lo-file .file-header {
+  cursor: default;
+}
+
+.lo-file-body {
+  display: flex;
+  flex-direction: column;
+  padding: var(--s-2) 0;
+}
+
+.lo-row {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  padding-left: 64px;
+}
+
+.lo-row-add {
+  background: var(--add-row);
+}
+
+.lo-row-del {
+  background: var(--del-row);
+}
+
+@keyframes lo-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lo-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* The Layers tab while the agent layers: the rail's own rows, with
+   placeholders for the titles and counts. */
+.lr-skel .row-layer {
+  cursor: default;
+}
+
+/* The mark's empty box, where a real row has its checkbox. */
+.lr-skel .row-box::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid color-mix(in srgb, var(--ink) 18%, transparent);
+  border-radius: 4px;
+}
+
+.lr-skel .row-box {
+  cursor: default;
+}
+
+.lr-skel .row-base {
+  flex: 1;
+  min-width: 0;
+}
+
+.lr-skel .lo-ghost {
+  height: 9px;
+}
+
+.lr-skel .ch-sub .lo-ghost {
+  height: 7px;
+}
+
+@media (max-width: 640px) {
+  .lo-bar {
+    flex-wrap: wrap;
+  }
+
+  .lo-bar-acts {
+    width: 100%;
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .lo-bar-acts .btn {
+    justify-content: center;
+  }
+
+  .lo-row {
+    padding-left: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lo-ghost,
+  .lo-head,
+  .lo-file,
+  .lo-stack i,
+  .lo-bar::after {
+    animation: none;
+  }
+}
+
+/* The Settings button with a callout under it, pointing up at it: what just
+   changed, and that this is where it lives. */
+.hdr-settings {
+  position: relative;
+  display: inline-flex;
+}
+
+/* The gear a size up from the bar's other icons: it is the one way in to
+   every setting, and the callout points people at it. */
+.hdr-settings button[aria-label="Settings"] .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.hdr-settings[data-hint] button[aria-label="Settings"] {
+  color: var(--attn);
+  box-shadow: 0 0 0 2px var(--attn-line);
+  animation: settings-pulse 1.6s ease-in-out 3;
+}
+
+.settings-callout {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: -6px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  width: 260px;
+  padding: var(--s-5) var(--s-6);
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--ink) 16%, transparent);
+  font-size: var(--t-13);
+  line-height: 1.45;
+  white-space: normal;
+  text-align: left;
+  color: var(--ink);
+  animation: lo-rise 220ms ease-out both;
+}
+
+/* With the reviewer-agents switch after it, the menu and its callout reach
+   past that switch to the bar's right edge (its 24px and the bar's 16px gap),
+   so they open against the side of the screen rather than short of it. */
+.hdr-settings:has(+ .top-agents) .menu-panel {
+  right: calc(-1 * (24px + var(--s-6)));
+}
+
+.hdr-settings:has(+ .top-agents) .settings-callout {
+  right: calc(-6px - 24px - var(--s-6));
+}
+
+.hdr-settings:has(+ .top-agents) .settings-callout::before {
+  right: calc(15px + 24px + var(--s-6));
+}
+
+/* The point, under the button's centre. */
+.settings-callout::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  right: 15px;
+  width: 10px;
+  height: 10px;
+  border-left: 1px solid var(--hair);
+  border-top: 1px solid var(--hair);
+  background: var(--raised);
+  transform: rotate(45deg);
+}
+
+.settings-callout .btn {
+  align-self: flex-end;
+}
+
+@keyframes settings-pulse {
+  50% {
+    box-shadow: 0 0 0 5px var(--attn-wash);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hdr-settings[data-hint] button[aria-label="Settings"],
+  .settings-callout {
+    animation: none;
+  }
+}
+
+/* The gear sits in the sentence: inline, not the block an icon is elsewhere. */
+.lo-off-hint .icon {
+  display: inline-block;
+  vertical-align: -2px;
+}
+
+/* Where to go, kept on one line: the gear, then the path to the setting. */
+.lo-off-path {
+  white-space: nowrap;
+}
+
 /* ---------- the changeset map ----------
    The whole change as one picture: a treemap of the files, nested in their
    folders, sized by how much changed. A card in a comment, where an agent

@@ -336,13 +336,17 @@ export function parseLayersInput(raw: unknown): LayersParse {
 export interface LayersPostInput {
   items: LayerInput[]
   preset?: LayersPresetUse
+  /** The quick first pass — titles, order, files, a line each — posted so the
+   * reviewer starts reading while the agent writes the rest; the full post
+   * that follows replaces it. */
+  draft?: true
 }
 
 export type LayersPostParse = { ok: true; post: LayersPostInput } | { ok: false; error: string }
 
 /**
  * A post is the list alone — the shape every agent learned first — or an
- * object around it: `{ layers, preset? }`. The list goes through
+ * object around it: `{ layers, preset?, draft? }`. The list goes through
  * `parseLayersInput` either way.
  */
 export function parseLayersPost(raw: unknown): LayersPostParse {
@@ -358,11 +362,15 @@ export function parseLayersPost(raw: unknown): LayersPostParse {
   if (!parsed.ok) return parsed
   const use = parsePresetUse(o.preset)
   if (!use.ok) return use
+  if (o.draft !== undefined && typeof o.draft !== 'boolean') {
+    return { ok: false, error: '"draft" must be true or false' }
+  }
   return {
     ok: true,
     post: {
       items: parsed.items,
       ...(use.use ? { preset: use.use } : {}),
+      ...(o.draft === true ? { draft: true as const } : {}),
     },
   }
 }

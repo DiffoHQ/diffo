@@ -217,16 +217,43 @@ describe('LayersEmpty', () => {
 
   it('outlining: no button — the agent is writing them', () => {
     render(<LayersEmpty state="outlining" onOutline={() => {}} />)
-    expect(screen.getByRole('heading', { name: /Layering…/ })).toBeTruthy()
+    expect(document.querySelector('.lr-status')?.textContent).toContain('Layering…')
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('queued: says the ask is parked behind the open threads, not being written', () => {
+  it('queued: the rail as it will be, saying the ask waits for the agent', () => {
     render(<LayersEmpty state="queued" onOutline={() => {}} />)
-    expect(screen.getByRole('heading', { name: /Asked/ })).toBeTruthy()
-    expect(screen.getByText(/once it finishes the threads/)).toBeTruthy()
+    expect(document.querySelector('.lr-status')?.textContent).toContain('as soon as it’s free')
+    expect(document.querySelectorAll('.lr-skel .row-layer')).toHaveLength(4)
     expect(screen.queryByText(/Layering/)).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('outlining: the same rows, and the status says it is being written', () => {
+    render(<LayersEmpty state="outlining" onOutline={() => {}} />)
+    expect(document.querySelector('.lr-status')?.textContent).toContain('Layering…')
+    expect(document.querySelectorAll('.lr-skel .row-num')).toHaveLength(4)
+  })
+
+  it('with auto layers off, says where to turn them on', () => {
+    const { unmount } = render(<LayersEmpty state="quiet" onOutline={() => {}} atOpenOff />)
+    expect(document.querySelector('.lo-off-hint')?.textContent).toContain(
+      'Settings → Layer a new review',
+    )
+    unmount()
+    render(<LayersEmpty state="quiet" onOutline={() => {}} />)
+    expect(document.querySelector('.lo-off-hint')).toBeNull()
+  })
+
+  it('skipped: leads with the agent’s reason, and the button asks anyway', () => {
+    const onOutline = vi.fn()
+    render(
+      <LayersEmpty state="quiet" onOutline={onOutline} skipped="One small fix in a single file" />,
+    )
+    expect(screen.getByRole('heading', { name: 'No layers for this one' })).toBeTruthy()
+    expect(screen.getByText('One small fix in a single file')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Ask for layers anyway/ }))
+    expect(onOutline).toHaveBeenCalled()
   })
 
   it('stalled: says the post never came and why it might not have, and gives the action back', () => {

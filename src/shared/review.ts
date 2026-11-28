@@ -695,6 +695,9 @@ export interface Layers {
    * request (`diffo share`), not from this review's own agent. A post of this
    * review's own replaces them, and the field goes with them. */
   shared?: SharedLayersFrom
+  /** The agent's quick first pass: titles, order and files, the summaries,
+   * pictures and highlights still being written. The full post replaces it. */
+  draft?: true
 }
 
 /** Where shared layers came from: the pull-request comment that carries them. */
@@ -776,6 +779,13 @@ export interface ReviewState {
    * the agent picked for a post is remembered the same way.
    */
   layersSuggested?: { reason?: string; preset?: string; answered?: true }
+  /**
+   * The agent was asked for layers at open (Settings → Layer a new review:
+   * When it helps) and judged this change reads fine without them: its one
+   * line on why. The Layers tab says so instead of waiting; a post, or the
+   * reviewer asking anyway, replaces it.
+   */
+  layersSkipped?: { reason: string }
   /**
    * What this changeset is, in a few words, as the agent named it when it
    * started polling. Exists for one job: telling a reviewer's tabs apart, all

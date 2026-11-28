@@ -438,6 +438,17 @@ describe('LayerRail', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
+  it('a draft: "Writing the details…" while owed, "never came" with Ask again once not', () => {
+    const onRefresh = vi.fn()
+    const { unmount } = rail({ onRefresh, request: 'outlining', draft: true })
+    expect(document.querySelector('.lr-status')?.textContent).toContain('Writing the details…')
+    unmount()
+    rail({ onRefresh, request: null, draft: true })
+    expect(document.querySelector('.lr-status')?.textContent).toContain('The details never came.')
+    fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
+    expect(onRefresh).toHaveBeenCalled()
+  })
+
   it('a re-outline in flight: the head says so, and nothing offers to ask again', () => {
     const { unmount } = rail({ onAsk: vi.fn(), request: 'outlining' })
     expect(document.querySelector('.lr-status')?.textContent).toContain('Layering again…')

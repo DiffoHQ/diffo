@@ -161,11 +161,15 @@ export type LayersRequest = 'queued' | 'outlining' | 'stalled' | null
  * to be placed in the ones the review has.
  */
 export type LayersAsk =
-  | { kind: 'auto'; note?: string }
-  | { kind: 'preset'; id: string; note?: string }
+  | { kind: 'auto'; note?: string; atOpen?: AtOpenAsk }
+  | { kind: 'preset'; id: string; note?: string; atOpen?: AtOpenAsk }
   | { kind: 'own'; note: string }
   /** Not a new split: place what is outside the layers into the ones there. */
   | { kind: 'add' }
+
+/** An ask the open made, not the reviewer: the setting it came from. `auto`
+ * lets the agent skip a change that reads fine without layers. */
+export type AtOpenAsk = 'auto' | 'always'
 
 interface ScopePending {
   threads: Set<string>
@@ -202,6 +206,10 @@ interface ScopePending {
    * a lapsed request: a post that comes late still answers the reviewer's
    * last ask, and carries its note. */
   asked: LayersAsk | null
+  /** The reviewer stopped an ask the agent was already writing for: a post
+   * that comes anyway is refused, and the agent told to stop. Cleared by the
+   * next ask. */
+  stopped: boolean
 }
 
 export class DeliveryQueue {
@@ -419,6 +427,7 @@ export class DeliveryQueue {
         roles: new Set(),
         outlining: null,
         asked: null,
+        stopped: false,
         submitted: null,
         artifacts: [],
         reviewers: new Set(),
@@ -853,6 +862,7 @@ export class DeliveryQueue {
   enqueueLayers(ask: LayersAsk = { kind: 'auto' }): void {
     const bucket = this.bucket()
     bucket.layers = ask
+    bucket.stopped = false
     // Asking again over a stalled outline withdraws it: the click means "that
     // one is not coming", and the ask reads as parked for the next poll.
     if (this.outlineStalled()) {
@@ -867,12 +877,68 @@ export class DeliveryQueue {
    * anyway still lands; the store does not consult the queue. */
   dropLayers(): void {
     const bucket = this.buckets.get(this.scope)
+    const writing = bucket?.outlining != null
     if (bucket) {
+      // An agent already writing cannot be interrupted; its post is refused
+      // instead, and the refusal is how it hears to stop.
+      if (writing || bucket.asked !== null) bucket.stopped = true
       bucket.layers = null
       bucket.outlining = null
       bucket.asked = null
     }
     this.clearOutlineWatch()
+    // Still at work, only no longer on layers: the agent reads as working
+    // until it polls again, not as gone.
+    if (writing && !this.awaitingReply && !this.betweenPolls) this.armGrace()
+    this.notify()
+  }
+
+  /** The layers on their way came from the open itself (Settings → Layer a
+   * new review), not from the reviewer asking: the waiting screen offers to
+   * turn that off only then. */
+  layersFromOpen(): boolean {
+    const bucket = this.buckets.get(this.scope)
+    const ask = bucket?.layers ?? (bucket?.outlining != null ? bucket.asked : null)
+    return ask != null && ask.kind !== 'add' && ask.kind !== 'own' && ask.atOpen !== undefined
+  }
+
+  /** The reviewer stopped the layers this agent was writing (see `stopped`). */
+  layersStopped(): boolean {
+    return this.buckets.get(this.scope)?.stopped === true
+  }
+
+  /** The agent answered the open's own ask — a post, a draft, a skip — before
+   * its first poll carried it: the parked ask is taken as delivered, so the
+   * poll does not hand it over a second time and the reviewer's "Layering…"
+   * follows the answer. Only the open's ask: a reviewer's parked ask still
+   * waits for its poll. */
+  adoptParkedAtOpen(): void {
+    const bucket = this.buckets.get(this.scope)
+    const parked = bucket?.layers
+    if (!bucket || !parked || parked.kind === 'add' || parked.kind === 'own' || !parked.atOpen) {
+      return
+    }
+    bucket.layers = null
+    bucket.asked = parked
+    bucket.outlining = Date.now()
+    this.armOutlineWatch()
+    this.notify()
+  }
+
+  /** The ask the agent is outlining, without handing it over: what a draft
+   * post answers, while the full post is still owed. */
+  peekLayersAsk(): LayersAsk | null {
+    return this.buckets.get(this.scope)?.asked ?? null
+  }
+
+  /** The agent posted its quick first pass. The ask stands — the full post
+   * answers it — but the agent is plainly alive, so the stall clock starts
+   * over from here. Nothing when no outline is owed. */
+  layersDrafted(): void {
+    const bucket = this.buckets.get(this.scope)
+    if (bucket === undefined || bucket.outlining === null) return
+    bucket.outlining = Date.now()
+    this.armOutlineWatch()
     this.notify()
   }
 

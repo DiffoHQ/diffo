@@ -41,6 +41,7 @@ import {
   doctrineFor,
   guideInherit,
   guideNudge,
+  layersAtOpenNote,
   layersIncompleteStep,
   layersNudge,
   ownPrAsk,
@@ -77,7 +78,7 @@ import { findSharedPack, ownPackComment, packOf, renderShareComment } from './sh
 import { shareCheck } from './share/where.js'
 import { boxOf, checkArtifacts, describeArtifact } from './shared/artifacts.js'
 import { parseLayersPost, type UncoveredRef } from './shared/layers.js'
-import { parsePresetPatch } from './shared/presets.js'
+import { type LayersAtOpen, parsePresetPatch } from './shared/presets.js'
 import type { Layers, ReviewState } from './shared/review.js'
 import { AGENT_PICKS_SET, isDraftRoleKey, parseRolePatch } from './shared/roles.js'
 import type { ChangesetSpec as CliSpec, PrInfo } from './shared/types.js'
@@ -1162,6 +1163,29 @@ if (command.kind === 'layers') {
     )
     process.exit(0)
   }
+  if (source.kind === 'skip') {
+    const { status, body } = await postJson(port, '/api/review/layers', {
+      skip: true,
+      reason: source.reason,
+    })
+    if (status === 400 || status === 409) {
+      fail(`layers: ${(body as { error?: string } | null)?.error ?? 'rejected'}`)
+    }
+    if (status !== 200) fail(`layers failed (${status})`)
+    const { skipped, note } = body as { skipped: boolean; note?: string }
+    console.log(
+      JSON.stringify({
+        ok: true,
+        skipped,
+        ...(note ? { note } : {}),
+        next_step: ackStep(
+          skipped ? ACK_NEXT_STEP.layersSkipped : ACK_NEXT_STEP.layersSkipLate,
+          await agentState(port),
+        ),
+      }),
+    )
+    process.exit(0)
+  }
   // Validated here first so a malformed payload is refused with the layer it
   // names and never leaves the machine; the server checks it again regardless.
   const text = source.kind === 'json' ? source.text : await readStdin()
@@ -1173,7 +1197,7 @@ if (command.kind === 'layers') {
   }
   const parsed = parseLayersPost(raw)
   if (!parsed.ok) fail(`layers: ${parsed.error}`)
-  const { items, preset } = parsed.post
+  const { items, preset, draft } = parsed.post
   const art = artifactPreflight(
     'layers',
     items.map((l) => l.summary ?? ''),
@@ -1181,8 +1205,11 @@ if (command.kind === 'layers') {
   const { status, body } = await postJson(port, '/api/review/layers', {
     items,
     ...(preset ? { preset } : {}),
+    ...(draft ? { draft } : {}),
   })
-  if (status === 400) fail(`layers: ${(body as { error?: string } | null)?.error ?? 'rejected'}`)
+  if (status === 400 || status === 409) {
+    fail(`layers: ${(body as { error?: string } | null)?.error ?? 'rejected'}`)
+  }
   if (status !== 200) fail(`layers failed (${status})`)
   const {
     layers,
@@ -1196,8 +1223,13 @@ if (command.kind === 'layers') {
       ...art,
       ...(uncovered.length > 0 ? { uncovered } : {}),
       ...(note ? { note } : {}),
+      ...(draft ? { draft: true } : {}),
       next_step: ackStep(
-        uncovered.length === 0 ? ACK_NEXT_STEP.layers : layersIncompleteStep(uncovered),
+        draft
+          ? ACK_NEXT_STEP.layersDraft
+          : uncovered.length === 0
+            ? ACK_NEXT_STEP.layers
+            : layersIncompleteStep(uncovered),
         await agentState(port),
       ),
     }),
@@ -1534,6 +1566,31 @@ async function activePresetList(port: number): Promise<Array<{ id: string; blurb
   }
 }
 
+/** The open's own layers ask (Settings → Layer a new review). `layering`
+ * when an ask is on its way to the agent — this one, or one already parked —
+ * and the review has no layers yet. Null when the server cannot say: the
+ * open then nudges as it always did. */
+async function askLayersAtOpen(
+  port: number,
+): Promise<{ mode: LayersAtOpen; layering: boolean } | null> {
+  try {
+    const { status, body } = await postJson(port, '/api/review/layers/request', { atOpen: true })
+    if (status !== 200) return null
+    const { atOpen, asked, request } = body as {
+      atOpen?: LayersAtOpen
+      asked?: boolean
+      request?: string | null
+    }
+    if (!atOpen) return null
+    return {
+      mode: atOpen,
+      layering: atOpen !== 'request' && (asked === true || request === 'queued'),
+    }
+  } catch {
+    return null
+  }
+}
+
 /** Agents read piped stdout; a human's terminal never shows these lines. */
 async function printAgentNextStep(port: number, pr?: PrInfo): Promise<void> {
   if (process.stdout.isTTY) return
@@ -1554,14 +1611,23 @@ async function printAgentNextStep(port: number, pr?: PrInfo): Promise<void> {
           `title is ${TAB_TITLE.what} (${TAB_TITLE.examples}): ${TAB_TITLE.why} ` +
           '(`diffo help agent` prints the whole loop)',
   )
-  const nudge = review ? guideNudge(findGuideThread(review) !== undefined, D) : null
-  if (nudge) console.log(`then: ${nudge}`)
-  // The presets that are on ride the nudge, so the flag can name the one
-  // that fits without another command.
-  const presets =
-    review && !review.layers && !review.layersSuggested ? await activePresetList(port) : []
-  const layers = review ? layersNudge(review, D, presets) : null
-  if (layers) console.log(`also: ${layers}`)
+  // Settings → Layer a new review: unless the reviewer only wants layers on
+  // request, the open itself asks for them, and the first poll hands the ask
+  // over. The layers are then the map of the change, so neither the guide nor
+  // the suggestion flag is asked for.
+  const atOpen = review ? await askLayersAtOpen(port) : null
+  if (atOpen?.layering) {
+    console.log(`then: ${layersAtOpenNote(atOpen.mode)}`)
+  } else if (atOpen?.mode === 'request' || atOpen === null) {
+    const nudge = review ? guideNudge(findGuideThread(review) !== undefined, D) : null
+    if (nudge) console.log(`then: ${nudge}`)
+    // The presets that are on ride the nudge, so the flag can name the one
+    // that fits without another command.
+    const presets =
+      review && !review.layers && !review.layersSuggested ? await activePresetList(port) : []
+    const layers = review ? layersNudge(review, D, presets) : null
+    if (layers) console.log(`also: ${layers}`)
+  }
   // Not on a pull request: reviewer agents join branch and working-tree
   // reviews only.
   if (review && !pr) {

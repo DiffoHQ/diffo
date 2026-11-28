@@ -24,7 +24,13 @@ export interface PresetsPref {
   loaded: boolean
   /** Replaces the whole blob. Resolves false when the server refused or could
    * not be reached; the local copy is left as it was then. */
-  save: (next: LayersPresetSettings) => Promise<boolean>
+  save: (next: LayersPresetSettings, why?: SaveWhy) => Promise<boolean>
+}
+
+/** Where a change to when new reviews are layered came from, for the usage
+ * report: the Settings menu, or the waiting screen's button. */
+export interface SaveWhy {
+  atOpenFrom?: 'menu' | 'waiting'
 }
 
 const changeListeners = new Set<() => void>()
@@ -70,12 +76,15 @@ export function useLayersPresets(): PresetsPref {
       off()
     }
   }, [])
-  const save = useCallback(async (next: LayersPresetSettings) => {
+  const save = useCallback(async (next: LayersPresetSettings, why: SaveWhy = {}) => {
     try {
       const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ layersPresets: next }),
+        body: JSON.stringify({
+          layersPresets: next,
+          ...(why.atOpenFrom ? { atOpenFrom: why.atOpenFrom } : {}),
+        }),
       })
       if (!res.ok) return false
     } catch {

@@ -6,6 +6,7 @@ import {
   DEFAULT_PRESET_SETTINGS,
   fallbackPreset,
   findPreset,
+  layersAtOpen,
   normalizePresetSettings,
   normalizePresetThreads,
   PRESET_BLURB_MAX,
@@ -95,6 +96,19 @@ describe('parsePresetSettings', () => {
       error: /"disabled"/,
     })
     expect(parsePresetSettings([])).toMatchObject({ ok: false })
+  })
+
+  it('reads when to layer at open, defaulting to auto', () => {
+    const plain = parsePresetSettings({ presets: [] })
+    expect(plain).toMatchObject({ ok: true })
+    expect(plain.ok && 'atOpen' in plain.settings).toBe(false)
+    expect(layersAtOpen(DEFAULT_PRESET_SETTINGS)).toBe('auto')
+    const always = parsePresetSettings({ presets: [], atOpen: 'always' })
+    expect(always.ok && layersAtOpen(always.settings)).toBe('always')
+    expect(parsePresetSettings({ presets: [], atOpen: 'sometimes' })).toMatchObject({
+      ok: false,
+      error: /"atOpen"/,
+    })
   })
 
   it('normalizes a stored blob leniently: a bad one is the defaults, never an error', () => {
