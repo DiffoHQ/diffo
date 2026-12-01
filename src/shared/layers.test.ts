@@ -587,4 +587,36 @@ describe('parseLayersPost', () => {
     expect(parseLayersPost({ layers: [{ title: 'A' }] })).toMatchObject({ ok: false })
     expect(parseLayersPost('nope')).toMatchObject({ ok: false, error: /expected a list/ })
   })
+
+  const sha = 'a'.repeat(40)
+
+  it('carries commits, each with its own layers, and the steps may be left out', () => {
+    expect(parseLayersPost({ commits: [{ sha, layers: items }] })).toEqual({
+      ok: true,
+      post: { items: [], commits: [{ sha, items }] },
+    })
+    expect(
+      parseLayersPost({ layers: items, commits: [{ sha: 'uncommitted', layers: items }] }),
+    ).toEqual({ ok: true, post: { items, commits: [{ sha: 'uncommitted', items }] } })
+  })
+
+  it('refuses a short or unknown sha, a commit listed twice, and names the commit of a bad layer', () => {
+    expect(parseLayersPost({ commits: [{ sha: 'abc1234', layers: items }] })).toMatchObject({
+      ok: false,
+      error: /full 40-character commit sha/,
+    })
+    expect(
+      parseLayersPost({
+        commits: [
+          { sha, layers: items },
+          { sha, layers: items },
+        ],
+      }),
+    ).toMatchObject({ ok: false, error: /listed twice/ })
+    expect(parseLayersPost({ commits: [{ sha, layers: [{ title: 'A' }] }] })).toMatchObject({
+      ok: false,
+      error: /^commit 1 \(aaaaaaa\): layer 1/,
+    })
+    expect(parseLayersPost({ commits: {} })).toMatchObject({ ok: false })
+  })
 })

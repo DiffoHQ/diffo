@@ -182,7 +182,8 @@ The loop:
    Order: ${LAYERS.order}. ${LAYERS.mechanical}. ${LAYERS.background}.
    ${LAYERS.stance}. The ask names a preset — what the layers are for — or
    lists the presets to pick from; follow it, and post the preset's id.
-   ${LAYERS.replace}. \`diffo help layers\` has the shape.
+   ${LAYERS.replace}. \`diffo help layers\` has the shape, and how to
+   layer a branch commit by commit for the Commits view.
    To hand the layers to someone else (the user asks to share the review, or
    to prepare it for a teammate): \`diffo share\` posts them on the pull
    request as a reading guide, public to everyone who can see it; run it only
@@ -685,9 +686,12 @@ until you re-post.
 
 Decisions: ${LAYERS.decisions}.
 
+Commits: ${LAYERS.commits}.
+
 Shape: ${LAYERS.shape}
 
 Output: {"ok":true,"layers":4,"next_step":"…"}
+        {"ok":true,"commits":[{"sha":"…","layers":2,"uncovered":[]}],"next_step":"…"}
         {"ok":true,"layers":4,"uncovered":[{"path":"src/a.ts","ranges":["88-95"]},{"path":"src/b.ts"}],"next_step":"…"}
         {"ok":true,"layers":4,"draft":true,"next_step":"…"}
         {"ok":true,"suggested":true,"next_step":"…"}

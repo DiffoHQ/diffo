@@ -241,6 +241,12 @@ their own; no verdicts, nothing declared "fine". The order is the order you woul
 explain the change in, the file that explains the rest first and mechanical
 consequences last, not the order it was written in.
 
+## Layers inside a commit
+
+On a branch with several commits, the agent can also layer each commit on its
+own, for the Commits view. [Read it commit by commit](/guide/commits#layers-inside-a-commit)
+shows how they read.
+
 ## The agent's side
 
 Two commands: `diffo layers --suggest "<why>" [--preset <id>]` at open, and
