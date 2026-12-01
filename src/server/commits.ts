@@ -1,3 +1,4 @@
+import { type HunkAnchor, indexOfSideLine } from '../shared/anchors.js'
 import type { AnchoredCommit } from '../shared/review.js'
 import type {
   ChangesetSpec,
@@ -10,12 +11,13 @@ import { UNCOMMITTED } from '../shared/types.js'
 import {
   getCommitDiffAsync,
   getCommitMessageAsync,
+  getFileDiffAsync,
   getFullDiffAsync,
   listCommitShasAsync,
   listCommitsAsync,
 } from './git.js'
 import { parsePatch } from './parse.js'
-import type { CommitMessage } from './review.js'
+import type { CommitMessage, FollowedLine } from './review.js'
 
 function stats(files: FileChange[]) {
   let additions = 0
@@ -147,4 +149,68 @@ export async function listCommitMessages(
   if (spec.kind !== 'branch') return []
   const raw = await withGitSlot(() => listCommitsAsync(root, spec))
   return raw.map(({ sha, subject, body }) => ({ sha, subject, body }))
+}
+
+export async function commitMessagesOf(
+  root: string,
+  shas: readonly string[],
+): Promise<Map<string, CommitMessage>> {
+  const out = new Map<string, CommitMessage>()
+  for (const sha of shas) {
+    try {
+      const message = await withGitSlot(() => getCommitMessageAsync(root, sha))
+      out.set(sha, { sha, ...message })
+    } catch {}
+  }
+  return out
+}
+
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+
+export function lineThroughDiff(diff: string, line: number): number | null {
+  let delta = 0
+  for (const row of diff.split('\n')) {
+    const m = HUNK_HEADER.exec(row)
+    if (!m) continue
+    const oldStart = Number(m[1])
+    const oldCount = m[2] === undefined ? 1 : Number(m[2])
+    const newCount = m[4] === undefined ? 1 : Number(m[4])
+    if (oldCount === 0) {
+      if (line <= oldStart) break
+      delta += newCount
+      continue
+    }
+    if (line < oldStart) break
+    if (line < oldStart + oldCount) return null
+    delta += newCount - oldCount
+  }
+  return line + delta
+}
+
+export async function followCommitLine(
+  root: string,
+  anchor: HunkAnchor,
+  from: string,
+  to: string,
+): Promise<FollowedLine | null> {
+  const [a, b] = anchor.side === 'new' ? [from, to] : [`${from}^`, `${to}^`]
+  try {
+    const diff = await withGitSlot(() => getFileDiffAsync(root, a, b, anchor.path))
+    const line = lineThroughDiff(diff, anchor.line)
+    if (line === null) return null
+    const endLine = anchor.endLine === undefined ? undefined : lineThroughDiff(diff, anchor.endLine)
+    if (endLine === null) return null
+    const files = commitFiles(await withGitSlot(() => getCommitDiffAsync(root, to)), to)
+    const hunk = files
+      .find((f) => f.path === anchor.path)
+      ?.hunks.find(
+        (h) =>
+          indexOfSideLine(h.lines, anchor.side, line) !== -1 &&
+          (endLine === undefined || indexOfSideLine(h.lines, anchor.side, endLine) !== -1),
+      )
+    if (!hunk) return null
+    return { hunkId: hunk.id, line, ...(endLine !== undefined ? { endLine } : {}) }
+  } catch {
+    return null
+  }
 }

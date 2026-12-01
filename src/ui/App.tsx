@@ -149,7 +149,12 @@ import { PhoneContext, usePhoneQuery } from './phone.js'
 import { notifyPresetsChanged, useLayersPresets } from './presetsPref.js'
 import { PrContext } from './prMode.js'
 import { isTestFile, useReviewFilter } from './reviewFilter.js'
-import { partitionForCommit, partitionThreads, threadsByFile } from './reviewPlacement.js'
+import {
+  commitLineOwners,
+  partitionForCommit,
+  partitionThreads,
+  threadsByFile,
+} from './reviewPlacement.js'
 import { notifyRolesChanged } from './rolesPref.js'
 import { computeSinceLastReview } from './sinceLastReview.js'
 import { useStarNudge } from './starNudge.js'
@@ -1233,20 +1238,31 @@ function Review() {
       }),
     [commitList, commitDiffs],
   )
+  const listedShas = useMemo(() => new Set(commitList.map((c) => c.sha)), [commitList])
+  const lineOwners = useMemo(
+    () => commitLineOwners(activeThreads, data?.files ?? EMPTY_FILES, commitDiffList),
+    [activeThreads, data, commitDiffList],
+  )
   const commitThreadsByPath = useMemo(() => {
     const map = new Map<string, Map<string, ReviewThread[]>>()
     for (const { sha, files } of commitDiffList) {
-      const own = partitionForCommit(files, data?.files ?? EMPTY_FILES, activeThreads)
+      const own = partitionForCommit(files, sha, activeThreads, lineOwners, listedShas)
       map.set(sha, threadsByFile(files, own))
     }
     return map
-  }, [commitDiffList, activeThreads, data])
+  }, [commitDiffList, activeThreads, lineOwners, listedShas])
   const partition = useMemo(
     () =>
-      inCommits
-        ? partitionForCommit(activeCommitFiles!, data?.files ?? EMPTY_FILES, activeThreads)
+      inCommits && activeCommit
+        ? partitionForCommit(
+            activeCommitFiles!,
+            activeCommit.sha,
+            activeThreads,
+            lineOwners,
+            listedShas,
+          )
         : partitionThreads(data?.files ?? [], activeThreads),
-    [data, activeThreads, inCommits, activeCommitFiles],
+    [data, activeThreads, inCommits, activeCommit, activeCommitFiles, lineOwners, listedShas],
   )
   const items = useMemo(
     () => threadItems(activeThreads, workingOn, queuedOn),

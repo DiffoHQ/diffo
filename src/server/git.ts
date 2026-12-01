@@ -672,6 +672,25 @@ export async function getCommitDiffAsync(root: string, sha: string): Promise<str
   return gitAsync(root, ['show', '--format=', '--patch', ...DIFF_FLAGS, sha])
 }
 
+export async function getFileDiffAsync(
+  root: string,
+  from: string,
+  to: string,
+  path: string,
+): Promise<string> {
+  return gitAsync(root, [
+    'diff',
+    '--no-ext-diff',
+    '--no-color',
+    '--no-renames',
+    '-U0',
+    from,
+    to,
+    '--',
+    path,
+  ])
+}
+
 function isSafeRepoPath(root: string, relPath: string): boolean {
   const full = resolve(root, relPath)
   return full.startsWith(resolve(root) + sep)

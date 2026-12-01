@@ -21,6 +21,7 @@ export type Anchor =
        * in the full diff: `line` is numbered as that commit's diff numbers it,
        * so outside that commit the thread sits on its file, never on a line. */
       commit?: string
+      fromCommit?: string
     }
   | { kind: 'file'; path: string }
   /** A line of the repository *outside* the change — read in the file explorer,

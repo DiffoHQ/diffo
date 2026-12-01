@@ -723,6 +723,28 @@ describe('parseReview', () => {
     }
   })
 
+  it('the commit a comment was made in survives the round trip; a bad sha is dropped', () => {
+    const stored = (fromCommit: unknown) =>
+      JSON.stringify({
+        threads: [
+          {
+            id: 't',
+            state: 'open',
+            anchor: { kind: 'hunk', hunkId: 'h', path: 'a.ts', side: 'new', line: 4, fromCommit },
+            messages: [{ author: 'reviewer', text: 'hi' }],
+          },
+        ],
+      })
+    const sha = 'c'.repeat(40)
+    expect(parseReview(stored(sha))!.threads[0]!.anchor).toMatchObject({ fromCommit: sha })
+    expect(parseReview(stored('uncommitted'))!.threads[0]!.anchor).toMatchObject({
+      fromCommit: 'uncommitted',
+    })
+    for (const bad of ['abc', 7, null]) {
+      expect(parseReview(stored(bad))!.threads[0]!.anchor).not.toHaveProperty('fromCommit')
+    }
+  })
+
   it('anchored lines survive the round trip; a malformed record is dropped, not fatal', () => {
     const stored = (anchored: unknown) =>
       JSON.stringify({

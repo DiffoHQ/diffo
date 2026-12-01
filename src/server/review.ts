@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { posix, resolve } from 'node:path'
+import type { HunkAnchor } from '../shared/anchors.js'
 import { withoutArtifacts } from '../shared/artifacts.js'
 import { type LayerInput, parseLayersInput, parseSuggestReason } from '../shared/layers.js'
 import { type LayersPresetUse, parseLayersNote, parsePresetUse } from '../shared/presets.js'
@@ -967,6 +968,91 @@ export class ReviewStore {
     this.commit()
   }
 
+  staleLineCommits(listed: readonly CommitMessage[]): string[] {
+    const shas = new Set(listed.map((c) => c.sha))
+    const stale = new Set<string>()
+    for (const thread of this.state.threads) {
+      const anchor = thread.anchor
+      if (anchor.kind !== 'hunk') continue
+      for (const sha of [anchor.commit, anchor.fromCommit]) {
+        if (sha !== undefined && sha !== UNCOMMITTED && !shas.has(sha)) stale.add(sha)
+      }
+    }
+    return [...stale]
+  }
+
+  private lineCommitFollower(
+    listed: readonly CommitMessage[],
+    messages: ReadonlyMap<string, CommitMessage>,
+  ): (sha: string | undefined) => string | undefined {
+    const shas = new Set(listed.map((c) => c.sha))
+    const byMessage = new Map<string, string>()
+    const bySubject = new Map<string, string | null>()
+    for (const c of listed) {
+      const key = messageKey(c.subject.trim(), c.body.trim())
+      if (!byMessage.has(key)) byMessage.set(key, c.sha)
+      const subject = c.subject.trim()
+      bySubject.set(subject, bySubject.has(subject) ? null : c.sha)
+    }
+    return (sha) => {
+      if (sha === undefined || shas.has(sha)) return sha
+      const message = messages.get(sha)
+      if (!message) return sha
+      return (
+        byMessage.get(messageKey(message.subject.trim(), message.body.trim())) ??
+        bySubject.get(message.subject.trim()) ??
+        sha
+      )
+    }
+  }
+
+  lineCommitMoves(
+    listed: readonly CommitMessage[],
+    messages: ReadonlyMap<string, CommitMessage>,
+  ): { id: string; anchor: HunkAnchor; from: string; to: string }[] {
+    const follow = this.lineCommitFollower(listed, messages)
+    const moves: { id: string; anchor: HunkAnchor; from: string; to: string }[] = []
+    for (const thread of this.state.threads) {
+      const anchor = thread.anchor
+      if (anchor.kind !== 'hunk' || anchor.commit === undefined) continue
+      const to = follow(anchor.commit)
+      if (to !== undefined && to !== anchor.commit) {
+        moves.push({ id: thread.id, anchor, from: anchor.commit, to })
+      }
+    }
+    return moves
+  }
+
+  reconcileLineCommits(
+    listed: readonly CommitMessage[],
+    messages: ReadonlyMap<string, CommitMessage>,
+    followed: ReadonlyMap<string, FollowedLine>,
+  ): void {
+    const follow = this.lineCommitFollower(listed, messages)
+    let changed = false
+    const threads = this.state.threads.map((thread) => {
+      const anchor = thread.anchor
+      if (anchor.kind !== 'hunk') return thread
+      const fromCommit = follow(anchor.fromCommit)
+      const to = follow(anchor.commit)
+      const line = to !== anchor.commit ? followed.get(`${thread.id}:${to}`) : undefined
+      if (fromCommit === anchor.fromCommit && !line) return thread
+      changed = true
+      const { endLine: _endLine, ...rest } = anchor
+      return {
+        ...thread,
+        anchor: {
+          ...(line ? rest : anchor),
+          ...(line ? { ...line, commit: to } : {}),
+          ...(fromCommit !== undefined ? { fromCommit } : {}),
+        },
+      }
+    })
+    if (!changed) return
+    this.state = { ...this.state, threads }
+    this.commit()
+  }
+
   /**
    * The pull request's conversation, as the forge sees it now. An upsert: a
    * thread already here (by id, or by the GitHub thread a local draft became)
@@ -1470,6 +1556,12 @@ export function parseAnchor(value: unknown): Anchor | null {
       typeof anchor.commit === 'string' && /^[0-9a-f]{40}$/.test(anchor.commit)
         ? anchor.commit
         : undefined
+    const fromCommit =
+      commit === undefined &&
+      typeof anchor.fromCommit === 'string' &&
+      (anchor.fromCommit === UNCOMMITTED || /^[0-9a-f]{40}$/.test(anchor.fromCommit))
+        ? anchor.fromCommit
+        : undefined
     return {
       kind: 'hunk',
       hunkId: anchor.hunkId,
@@ -1478,6 +1570,7 @@ export function parseAnchor(value: unknown): Anchor | null {
       line: anchor.line,
       ...(endLine !== undefined ? { endLine } : {}),
       ...(commit !== undefined ? { commit } : {}),
+      ...(fromCommit !== undefined ? { fromCommit } : {}),
     }
   }
   if (anchor.kind === 'file') {
@@ -1514,6 +1607,12 @@ function normalizeAnchored(value: unknown): AnchoredLines | null {
     return null
   }
   return { start: a.start, end: a.end, text: a.text }
+}
+
+export interface FollowedLine {
+  hunkId: string
+  line: number
+  endLine?: number
 }
 
 /** A listed commit, as `reconcileCommits` matches threads against it. */

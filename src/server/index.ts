@@ -90,6 +90,8 @@ import { type ChangesetSpec, type FileChange, type PrInfo, UNCOMMITTED } from '.
 import { normalizeVoice, VOICE_MAX } from '../shared/voice.js'
 import { VERSION } from '../version.js'
 import {
+  commitMessagesOf,
+  followCommitLine,
   getCommitChangeset,
   getCommitMessage,
   isListedCommit,
@@ -166,7 +168,7 @@ import {
   specLine,
   timeoutMessage,
 } from './prompt.js'
-import { parseAnchor, ReviewStore } from './review.js'
+import { type CommitMessage, type FollowedLine, parseAnchor, ReviewStore } from './review.js'
 import {
   parseHubSnapshot,
   parseProgress,
@@ -976,7 +978,10 @@ export function createApp(
     const placed =
       commitFiles && anchor.kind === 'hunk'
         ? findHunk(store!.get().files, anchor.hunkId)
-          ? translateHunkAnchor(anchor, commitFiles, store!.get().files)
+          ? {
+              ...translateHunkAnchor(anchor, commitFiles, store!.get().files),
+              fromCommit: body.commit as string,
+            }
           : // The hunk is that commit's alone: the line keeps its numbering and
             // says whose, so nothing later reads it as the full diff's.
             { ...anchor, commit: body.commit as string }
@@ -3662,16 +3667,43 @@ export function startServer(options: ServerContext & { port: number }) {
   // there is a commit thread to move.
   // A later change's listing wins: an earlier one that lands after it is stale.
   let commitPass = 0
+  const oldCommitMessages = new Map<string, CommitMessage>()
+  const followedLines = new Map<string, FollowedLine | null>()
   const reconcileCommits = () => {
     const state = review.get()
-    const onCommit = state.threads.some((t) => t.anchor.kind === 'commit')
+    const onCommit = state.threads.some(
+      (t) =>
+        t.anchor.kind === 'commit' ||
+        (t.anchor.kind === 'hunk' &&
+          (t.anchor.commit !== undefined || t.anchor.fromCommit !== undefined)),
+    )
     if (!state.commitLayers && !onCommit) return
     const pass = ++commitPass
     void listCommitMessages(options.root, options.spec)
-      .then((listed) => {
+      .then(async (listed) => {
         if (pass !== commitPass) return
         review.reconcileCommits(listed)
         review.reconcileCommitLayers(listed)
+        const stale = review.staleLineCommits(listed)
+        if (stale.length === 0) return
+        const found = await commitMessagesOf(
+          options.root,
+          stale.filter((sha) => !oldCommitMessages.has(sha)),
+        )
+        for (const [sha, message] of found) oldCommitMessages.set(sha, message)
+        if (pass !== commitPass) return
+        for (const move of review.lineCommitMoves(listed, oldCommitMessages)) {
+          const key = `${move.id}:${move.to}`
+          if (followedLines.has(key)) continue
+          followedLines.set(
+            key,
+            await followCommitLine(options.root, move.anchor, move.from, move.to),
+          )
+        }
+        if (pass !== commitPass) return
+        const followed = new Map<string, FollowedLine>()
+        for (const [key, line] of followedLines) if (line) followed.set(key, line)
+        review.reconcileLineCommits(listed, oldCommitMessages, followed)
       })
       .catch((err: Error) => log(`commit threads not reconciled: ${err.message}`))
   }
