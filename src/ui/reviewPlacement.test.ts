@@ -5,6 +5,7 @@ import {
   anchorForHunk,
   anchorForLine,
   anchorForRange,
+  commitLineOwners,
   lineIndexForAnchor,
   partitionForCommit,
   partitionThreads,
@@ -117,7 +118,9 @@ describe('partitionThreads', () => {
     const sha = 'a'.repeat(40)
     const onMessage = thread('m', { kind: 'commit', sha, subject: 'shout two' })
     expect(partitionThreads(files, [onMessage]).byCommit.get(sha)).toEqual([onMessage])
-    expect(partitionForCommit([], files, [onMessage]).byCommit.get(sha)).toEqual([onMessage])
+    expect(
+      partitionForCommit([], sha, [onMessage], new Map(), new Set([sha])).byCommit.get(sha),
+    ).toEqual([onMessage])
   })
 })
 
@@ -270,25 +273,94 @@ describe('rangedRows', () => {
 describe('partitionForCommit', () => {
   const thread = (anchor: ReviewThread['anchor'], id = 't'): ReviewThread =>
     ({ id, anchor, messages: [] }) as unknown as ReviewThread
-  // The same edit, four lines lower in the full diff than in the commit's own.
-  const inCommit = file('a.ts', [hunk('h', 'a.ts', [ctx(10, 10), del(11), add(11), ctx(12, 12)])])
-  const inFull = file('a.ts', [hunk('h', 'a.ts', [ctx(14, 14), del(15), add(15), ctx(16, 16)])])
+  const line = (kind: DiffLine['kind'], oldNo: number | null, newNo: number | null, text: string) =>
+    ({ kind, oldNo, newNo, text }) as DiffLine
+  const first = 'a'.repeat(40)
+  const second = 'b'.repeat(40)
+  const listed = new Set([first, second])
+  const c1 = file('a.ts', [
+    hunk('c1', 'a.ts', [line('add', null, 1, 'one'), line('add', null, 2, 'two')]),
+  ])
+  const c2 = file('a.ts', [
+    hunk('c2', 'a.ts', [
+      line('context', 1, 1, 'one'),
+      line('context', 2, 2, 'two'),
+      line('add', null, 3, 'three'),
+    ]),
+  ])
+  const full = file('a.ts', [
+    hunk('full', 'a.ts', [
+      line('add', null, 1, 'one'),
+      line('add', null, 2, 'two'),
+      line('add', null, 3, 'three'),
+    ]),
+  ])
+  const commits = [
+    { sha: first, files: [c1] },
+    { sha: second, files: [c2] },
+  ]
+  const place = (threads: ReviewThread[], sha: string, files: FileChange[]) =>
+    partitionForCommit(files, sha, threads, commitLineOwners(threads, [full], commits), listed)
 
-  it('renames a shared hunk’s line into the commit’s numbering', () => {
-    const t = thread({ kind: 'hunk', hunkId: 'h', path: 'a.ts', side: 'new', line: 15 })
-    const p = partitionForCommit([inCommit], [inFull], [t])
-    expect(p.byHunk.get('h')?.[0]?.anchor).toMatchObject({ line: 11 })
+  it('shows a line thread only in the commit that changed the line, on that commit’s line', () => {
+    const t = thread({ kind: 'hunk', hunkId: 'full', path: 'a.ts', side: 'new', line: 2 })
+    const inFirst = place([t], first, [c1])
+    expect(inFirst.byHunk.get('c1')?.[0]?.anchor).toMatchObject({ hunkId: 'c1', line: 2 })
+    const inSecond = place([t], second, [c2])
+    expect(inSecond.byHunk.size).toBe(0)
+    expect(inSecond.byFile.size).toBe(0)
+  })
+
+  it('keeps a comment made in a commit in that commit', () => {
+    const t = thread({
+      kind: 'hunk',
+      hunkId: 'full',
+      path: 'a.ts',
+      side: 'new',
+      line: 1,
+      fromCommit: second,
+    })
+    expect(place([t], first, [c1]).byHunk.size).toBe(0)
+    expect(place([t], second, [c2]).byHunk.get('c2')?.[0]?.anchor).toMatchObject({ line: 1 })
+  })
+
+  it('puts a line no commit changed on its file, in each commit that changed the file', () => {
+    const t = thread({ kind: 'hunk', hunkId: 'gone', path: 'a.ts', side: 'new', line: 2 })
+    expect(
+      place([t], first, [c1])
+        .byFile.get('a.ts')
+        ?.map((x) => x.id),
+    ).toEqual(['t'])
+    expect(
+      place([t], second, [c2])
+        .byFile.get('a.ts')
+        ?.map((x) => x.id),
+    ).toEqual(['t'])
+  })
+
+  it('keeps a commit-numbered anchor in its own commit only', () => {
+    const t = thread({
+      kind: 'hunk',
+      hunkId: 'c1',
+      path: 'a.ts',
+      side: 'new',
+      line: 1,
+      commit: first,
+    })
+    expect(place([t], first, [c1]).byHunk.get('c1')?.length).toBe(1)
+    expect(place([t], second, [c2]).byHunk.size).toBe(0)
+    expect(place([t], second, [c2]).byFile.size).toBe(0)
   })
 
   it('keeps changeset threads, drops threads on files the commit did not touch', () => {
-    const p = partitionForCommit(
-      [inCommit],
-      [inFull],
+    const p = place(
       [
         thread({ kind: 'changeset' }, 'c'),
         thread({ kind: 'file', path: 'b.ts' }, 'b'),
         thread({ kind: 'file', path: 'a.ts' }, 'a'),
       ],
+      first,
+      [c1],
     )
     expect(p.changeset.map((t) => t.id)).toEqual(['c'])
     expect(p.byFile.get('a.ts')?.map((t) => t.id)).toEqual(['a'])
@@ -296,16 +368,15 @@ describe('partitionForCommit', () => {
   })
 
   it('does not re-home a commit-numbered anchor by line outside its commit', () => {
-    const sha = 'a'.repeat(40)
     const t = thread({
       kind: 'hunk',
       hunkId: 'gone',
       path: 'a.ts',
       side: 'new',
-      line: 15,
-      commit: sha,
+      line: 3,
+      commit: first,
     })
-    const p = partitionThreads([inFull], [t])
+    const p = partitionThreads([full], [t])
     expect(p.byHunk.size).toBe(0)
     expect(p.byFile.get('a.ts')?.length).toBe(1)
   })
