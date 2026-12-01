@@ -21,6 +21,7 @@ import {
   describeUncovered,
   formatSpan,
   hunkHeadSpan,
+  type LayerInput,
   parseLayersPost,
   parseSuggestReason,
   sharedByLayers,
@@ -41,6 +42,7 @@ import {
 import { answerText, liveQuestions, parseAnswers, parseQuestions } from '../shared/questions.js'
 import {
   type Anchor,
+  type AnchoredCommit,
   askedBy,
   type Coverage,
   type DraftOrigin,
@@ -87,7 +89,7 @@ import {
   type ReviewerSet,
   ROLE_MESSAGE_MAX,
 } from '../shared/roles.js'
-import type { ChangesetSpec, PrInfo } from '../shared/types.js'
+import { type ChangesetSpec, type FileChange, type PrInfo, UNCOMMITTED } from '../shared/types.js'
 import { normalizeVoice, VOICE_MAX } from '../shared/voice.js'
 import { VERSION } from '../version.js'
 import {
@@ -135,6 +137,7 @@ import { removeWorktree } from './pr/worktree.js'
 import { DELETED, PresetStore } from './presets.js'
 import {
   type AgentState,
+  type AskCommit,
   answeredByAgent,
   buildArtifactsPrompt,
   buildClearedPrompt,
@@ -1190,7 +1193,8 @@ export function createApp(
     // agent's own `{ layers, preset? }`, so the list is handed over under its
     // name.
     const parsed = parseLayersPost({
-      layers: body?.items,
+      ...(body?.items !== undefined || body?.commits === undefined ? { layers: body?.items } : {}),
+      ...(body?.commits !== undefined ? { commits: body.commits } : {}),
       ...(body?.preset !== undefined ? { preset: body.preset } : {}),
       ...(body?.draft !== undefined ? { draft: body.draft } : {}),
     })
@@ -1198,6 +1202,34 @@ export function createApp(
     const files = store?.get().files ?? []
     const shared = sharedByLayers(parsed.post.items, files)
     if (shared.length > 0) return c.json({ error: layersSharedError(shared) }, 400)
+    const commitPosts: {
+      sha: string
+      items: LayerInput[]
+      files: FileChange[]
+      message?: AnchoredCommit
+    }[] = []
+    for (const entry of parsed.post.commits ?? []) {
+      const commit = await getCommitChangeset(ctx.root, ctx.spec, entry.sha).catch(() => null)
+      if (!commit) {
+        return c.json(
+          { error: `commit ${entry.sha.slice(0, 7)}: not one of this changeset's commits` },
+          400,
+        )
+      }
+      const overlap = sharedByLayers(entry.items, commit.files)
+      if (overlap.length > 0) {
+        return c.json(
+          { error: `commit ${entry.sha.slice(0, 7)}: ${layersSharedError(overlap)}` },
+          400,
+        )
+      }
+      const message =
+        entry.sha === UNCOMMITTED
+          ? null
+          : await getCommitMessage(ctx.root, ctx.spec, entry.sha).catch(() => null)
+      commitPosts.push({ ...entry, files: commit.files, ...(message ? { message } : {}) })
+    }
+    const stepsPosted = parsed.post.items.length > 0
     // The note is the reviewer's, never the agent's: it comes from the ask this
     // post answers. A post nobody asked for keeps the one the layers had, and
     // layers asked for in the reviewer's own words alone follow no preset.
@@ -1217,11 +1249,19 @@ export function createApp(
     const named = sent && findPreset(presetSettings(), sent.id) ? sent : undefined
     const preset =
       asked?.kind === 'own' ? undefined : asked?.kind === 'add' ? (prior?.preset ?? named) : named
-    const layers = review.setLayers(parsed.post.items, {
-      ...(preset ? { preset } : {}),
-      ...(note ? { note } : {}),
-      draft,
-    })
+    const layers = stepsPosted
+      ? review.setLayers(parsed.post.items, {
+          ...(preset ? { preset } : {}),
+          ...(note ? { note } : {}),
+          draft,
+        })
+      : null
+    if (commitPosts.length > 0) review.setCommitLayers(commitPosts, draft)
+    const commitsAck = commitPosts.map((p) => ({
+      sha: p.sha,
+      layers: p.items.length,
+      uncovered: uncoveredByLayers(p.items, p.files).map(describeUncovered),
+    }))
     // The post answers a standing request, if there was one: "Outlining…" gives
     // way to the outline, and the agent is back in the re-poll grace. A draft
     // only restarts the stall clock: the full post is still owed.
@@ -1231,8 +1271,10 @@ export function createApp(
     // outlines. The agent hears them in the ack and re-posts; until then the
     // reviewer reads them in the trailing layer.
     return c.json({
-      layers,
-      uncovered: uncoveredByLayers(layers.items, files).map(describeUncovered),
+      ...(layers
+        ? { layers, uncovered: uncoveredByLayers(layers.items, files).map(describeUncovered) }
+        : { uncovered: [] }),
+      ...(commitsAck.length > 0 ? { commits: commitsAck } : {}),
       ...(sent && !named && asked?.kind !== 'own'
         ? { note: `no layers preset "${sent.id}": posted as following none` }
         : {}),
@@ -1246,8 +1288,41 @@ export function createApp(
   /** The poll's words for a layers ask: the whole doctrine for a split, or,
    * when the ask is only to add what is outside the layers there, the layers
    * as they stand and what to place in them. */
+  const ASK_COMMITS_MAX = 40
+  const commitDiffCache = new Map<string, FileChange[]>()
+  let askCommits: AskCommit[] = []
+  let askPass = 0
+  const warmAskCommits = async (): Promise<void> => {
+    if (ctx.spec.kind !== 'branch') return
+    const pass = ++askPass
+    const { commits } = await listCommits(ctx.root, ctx.spec)
+    if (commits.length < 2 || commits.length > ASK_COMMITS_MAX) {
+      if (pass === askPass) askCommits = []
+      return
+    }
+    const next: AskCommit[] = []
+    for (const commit of commits) {
+      let files = commit.sha === UNCOMMITTED ? undefined : commitDiffCache.get(commit.sha)
+      if (!files) {
+        files = (await getCommitChangeset(ctx.root, ctx.spec, commit.sha))?.files ?? []
+        if (commit.sha !== UNCOMMITTED) commitDiffCache.set(commit.sha, files)
+      }
+      next.push({ sha: commit.sha, subject: commit.subject, files })
+    }
+    if (pass === askPass) askCommits = next
+  }
+  const warmAskCommitsQuietly = () => {
+    warmAskCommits().catch(() => {
+      askCommits = []
+    })
+  }
+  if (store) {
+    warmAskCommitsQuietly()
+    store.subscribe(warmAskCommitsQuietly)
+  }
+
   const layersPrompt = (ask: LayersAsk): string => {
-    const ctx = { repo: repoInfo(), changeset: store?.get() ?? null }
+    const ctx = { repo: repoInfo(), changeset: store?.get() ?? null, commits: askCommits }
     const layers = review?.get().layers
     if (ask.kind === 'add') {
       if (layers && layers.items.length > 0) {
@@ -1973,9 +2048,12 @@ export function createApp(
   // conversation — never the agent's, whatever route asks — and this is the one
   // place that rule is applied on the way to a prompt.
   const activeThreads = (threads: ReviewThread[]): ReviewThread[] =>
-    threadsInChangeset(store?.get().files ?? [], threads, review?.get().layers).active.filter(
-      (t) => !isPublic(t),
-    )
+    threadsInChangeset(
+      store?.get().files ?? [],
+      threads,
+      review?.get().layers,
+      review?.get().commitLayers,
+    ).active.filter((t) => !isPublic(t))
 
   // Finish speaks for the reviewer, so it must never flush a thread that is still
   // purely the agent's voice — those wait for a reply or a resolution.
@@ -2591,9 +2669,12 @@ export function createApp(
     const changeset = store?.get() ?? null
     const state = review!.get()
     const files = changeset?.files ?? []
-    const threads = threadsInChangeset(files, state.threads, state.layers).active.filter(
-      (t) => !isPublic(t),
-    )
+    const threads = threadsInChangeset(
+      files,
+      state.threads,
+      state.layers,
+      state.commitLayers,
+    ).active.filter((t) => !isPublic(t))
     return c.json({
       ok: true,
       as: who.name,
@@ -3760,11 +3841,15 @@ export function startServer(options: ServerContext & { port: number }) {
   // A later change's listing wins: an earlier one that lands after it is stale.
   let commitPass = 0
   const reconcileCommits = () => {
-    if (!review.get().threads.some((t) => t.anchor.kind === 'commit')) return
+    const state = review.get()
+    const onCommit = state.threads.some((t) => t.anchor.kind === 'commit')
+    if (!state.commitLayers && !onCommit) return
     const pass = ++commitPass
     void listCommitMessages(options.root, options.spec)
       .then((listed) => {
-        if (pass === commitPass) review.reconcileCommits(listed)
+        if (pass !== commitPass) return
+        review.reconcileCommits(listed)
+        review.reconcileCommitLayers(listed)
       })
       .catch((err: Error) => log(`commit threads not reconciled: ${err.message}`))
   }

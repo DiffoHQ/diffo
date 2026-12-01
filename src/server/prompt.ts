@@ -475,6 +475,19 @@ export function layersIncompleteStep(uncovered: readonly UncoveredRef[]): string
   )
 }
 
+export function commitLayersIncompleteStep(
+  commits: readonly { sha: string; uncovered: readonly UncoveredRef[] }[],
+): string {
+  const gaps = commits
+    .filter((c) => c.uncovered.length > 0)
+    .map((c) => `commit ${c.sha.slice(0, 7)}: ${uncoveredLine(c.uncovered)}`)
+    .join('; ')
+  return (
+    `${ACK_NEXT_STEP.layersUncovered}${gaps}. ` +
+    `Each changed line of a commit belongs to one of that commit's layers — re-post that commit's whole list under "commits" with \`${CLI_COMMANDS.layers}\`, these placed.`
+  )
+}
+
 /** The refusal of an outline that claims a changed line in two layers. */
 export function layersSharedError(shared: readonly SharedLines[]): string {
   return `each changed line belongs to exactly one layer, and these are claimed by more than one: ${sharedLine(shared)}. A file or hunk listed without a highlight claims all of its changed lines; split it between the layers with highlights or path:from-to ranges, then re-post the whole list`
@@ -1119,9 +1132,11 @@ export const LAYERS = {
     'post twice, so the reviewer starts reading at once. First a draft, fast: the titles in order, each file in its layer (a range only where a file splits across steps), a one-line summary each, and nothing else — no pictures, decisions or highlights — with "draft": true at the top level. Then write the full layers and re-post the whole list without "draft". Keep a draft title where its layer still stands, so the reviewer keeps their place; where writing it out shows the split was wrong — two rules in one layer, a rule the draft missed, lines in the wrong layer — fix the split in the full post rather than keep the draft\'s. A change small enough to layer in one go may skip the draft',
   /** The open's ask, under "When it helps": the agent may decline, out loud. */
   skip: 'the open asked for these, not the reviewer, so whether this change needs layers is your call: when it is one idea a reader follows top to bottom — a small fix, a file or two, a wide diff that is one mechanical move — skip them with `diffo layers --skip "<why, in one line>"` and the reviewer reads it file by file. Most changes read better in layers; when unsure, layer it',
+  commits:
+    'a branch with several commits can also be layered commit by commit, for the Commits view: under "commits", one entry per commit you layer, { "sha": "<the full sha the ask lists>", "layers": [...] }, the uncommitted edits as "sha": "uncommitted". Each commit\'s layers follow the same rules, claimed against that commit\'s own diff and its head-side line ranges, never the cumulative one; a layer never holds lines of two commits. Layer the commits when each one has a purpose of its own and the reviewer reads the branch the way it was written; post the steps, the commits, or both. A post that names a commit replaces only that commit\'s layers',
   /** The payload, in one line. */
   shape:
-    '{ "preset": { "id": "<the preset id the ask names>", "picked": true (only when the ask left the pick to you), "why": "<one line, only when picked>" }, "draft": true (only on the quick first pass), "layers": [{ "title": "…", "summary": "…", "kind": "mechanical" | "background" (optional), "files": ["src/a.ts", { "path": "src/b.ts", "note": "why this file is in this step", "highlight": ["12-18", "40"] }, "src/c.ts:12-40"], "decisions": [{ "text": "…", "detail": "…", "at": "src/a.ts:12-18" | ["src/a.ts:12-18", "test/a.test.ts:40"] }] (optional, at most five) }] } — a bare list of layers is accepted too, as layers following no preset',
+    '{ "preset": { "id": "<the preset id the ask names>", "picked": true (only when the ask left the pick to you), "why": "<one line, only when picked>" }, "draft": true (only on the quick first pass), "commits": [{ "sha": "<full sha>", "layers": [ …the same layer shape… ] }] (optional), "layers": [{ "title": "…", "summary": "…", "kind": "mechanical" | "background" (optional), "files": ["src/a.ts", { "path": "src/b.ts", "note": "why this file is in this step", "highlight": ["12-18", "40"] }, "src/c.ts:12-40"], "decisions": [{ "text": "…", "detail": "…", "at": "src/a.ts:12-18" | ["src/a.ts:12-18", "test/a.test.ts:40"] }] (optional, at most five) }] } — a bare list of layers is accepted too, as layers following no preset',
 } as const
 
 /**
@@ -1680,6 +1695,13 @@ export interface PromptContext {
   /** The reviewer's standing voice instructions (Settings → Voice), as
    * stored; empty or absent means the default. Ignored off a pull request. */
   voiceSetting?: string | null
+  commits?: readonly AskCommit[]
+}
+
+export interface AskCommit {
+  sha: string
+  subject: string
+  files: readonly FileChange[]
 }
 
 const VOICE_COMMENT_CAP = 5
@@ -2221,6 +2243,9 @@ export function buildLayersRequestPrompt(
     `Highlights: ${D.layers.highlight}.`,
     '',
     ...(ctx.changeset ? [...hunkListLines(ctx.changeset), ''] : []),
+    ...(ctx.commits && ctx.commits.length > 1
+      ? [`Commits: ${D.layers.commits}.`, '', ...commitHunkListLines(ctx.commits), '']
+      : []),
     `Decisions: ${D.layers.decisions}.`,
     '',
     `Shape: ${LAYERS.shape}`,
@@ -2356,6 +2381,27 @@ export function hunkListLines(changeset: Changeset): string[] {
   }
   if (files.length > HUNK_LIST_CAP) {
     lines.push(`  … and ${files.length - HUNK_LIST_CAP} more files`)
+  }
+  return lines
+}
+
+export function commitHunkListLines(commits: readonly AskCommit[]): string[] {
+  const lines = ["The branch's commits, oldest first, each with its own files and hunks:"]
+  let budget = HUNK_LIST_CAP
+  for (const commit of commits) {
+    lines.push(`  ${commit.sha}  ${commit.subject}`)
+    for (const file of commit.files) {
+      if (budget-- <= 0) break
+      const spans =
+        file.hunks.length === 0
+          ? '(no hunks)'
+          : file.hunks.map((h) => formatSpan(hunkHeadSpan(h))).join(' · ')
+      lines.push(`    ${file.path}  ${spans}`)
+    }
+    if (budget <= 0) {
+      lines.push('  … the list stops here; read the rest with `git show <sha>`')
+      break
+    }
   }
   return lines
 }

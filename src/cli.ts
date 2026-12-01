@@ -38,6 +38,7 @@ import {
   ackStep,
   CHECKOUT_ROOT,
   CLI_COMMANDS,
+  commitLayersIncompleteStep,
   doctrineFor,
   guideInherit,
   guideNudge,
@@ -1241,13 +1242,14 @@ if (command.kind === 'layers') {
   }
   const parsed = parseLayersPost(raw)
   if (!parsed.ok) fail(`layers: ${parsed.error}`)
-  const { items, preset, draft } = parsed.post
-  const art = artifactPreflight(
-    'layers',
-    items.map((l) => l.summary ?? ''),
-  )
+  const { items, commits: commitPosts, preset, draft } = parsed.post
+  const art = artifactPreflight('layers', [
+    ...items.map((l) => l.summary ?? ''),
+    ...(commitPosts ?? []).flatMap((c) => c.items.map((l) => l.summary ?? '')),
+  ])
   const { status, body } = await postJson(port, '/api/review/layers', {
-    items,
+    ...(items.length > 0 || !commitPosts ? { items } : {}),
+    ...(commitPosts ? { commits: commitPosts.map((c) => ({ sha: c.sha, layers: c.items })) } : {}),
     ...(preset ? { preset } : {}),
     ...(draft ? { draft } : {}),
   })
@@ -1258,12 +1260,20 @@ if (command.kind === 'layers') {
   const {
     layers,
     uncovered = [],
+    commits = [],
     note,
-  } = body as { layers: Layers; uncovered?: UncoveredRef[]; note?: string }
+  } = body as {
+    layers?: Layers
+    uncovered?: UncoveredRef[]
+    commits?: { sha: string; layers: number; uncovered: UncoveredRef[] }[]
+    note?: string
+  }
+  const commitGaps = commits.some((c) => c.uncovered.length > 0)
   console.log(
     JSON.stringify({
       ok: true,
-      layers: layers.items.length,
+      ...(layers ? { layers: layers.items.length } : {}),
+      ...(commits.length > 0 ? { commits } : {}),
       ...art,
       ...(uncovered.length > 0 ? { uncovered } : {}),
       ...(note ? { note } : {}),
@@ -1271,9 +1281,11 @@ if (command.kind === 'layers') {
       next_step: ackStep(
         draft
           ? ACK_NEXT_STEP.layersDraft
-          : uncovered.length === 0
-            ? ACK_NEXT_STEP.layers
-            : layersIncompleteStep(uncovered),
+          : uncovered.length > 0
+            ? layersIncompleteStep(uncovered)
+            : commitGaps
+              ? commitLayersIncompleteStep(commits)
+              : ACK_NEXT_STEP.layers,
         await agentState(port),
       ),
     }),

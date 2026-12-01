@@ -275,6 +275,13 @@ Exactly one of:
 | `--json '<post>'` | Post the layers: `{ "preset", "layers": Layer[] }`, or a bare `Layer[]` for layers following no preset. A preset id the reviewer does not have is dropped, and the ack's `note` says so. **Replaces** the whole list; ids are kept for titles that match, so the reviewer's place survives a re-post |
 | `--stdin` | The same payload, piped |
 
+On a branch review, a post may also carry `commits`: a list of
+`{ "sha", "layers" }`, one entry per commit to layer for the Commits view, with
+`"sha": "uncommitted"` for the edits no commit holds. Each commit's layers
+follow the same rules, against that commit's own diff and its head-side lines.
+A post that names a commit replaces only that commit's layers; `layers` may be
+left out when the post holds only `commits`.
+
 `preset` is `{ id, picked?, why? }`: the preset the layers follow (a
 built-in's id, or one of the reviewer's), `picked` when the ask left the choice
 to the agent, and `why` its one line on the choice. [Layers](/agents#layers)

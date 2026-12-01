@@ -91,7 +91,7 @@ export function partLabel(entry: ResolvedLayerFile): string | undefined {
   return `${entry.hunks.length} of ${entry.file.hunks.length} hunks`
 }
 
-function LayerRow({
+export function LayerRow({
   layer,
   index,
   current,
@@ -223,7 +223,7 @@ function LayerRow({
 /** An opened layer's files, as the Files tab's tree. The layer's notes ride
  * along as the rows' tooltips; a file the layer holds part of says which part,
  * and its mark is that part's. */
-function LayerFiles({
+export function LayerFiles({
   layer,
   onToggleFileViewed,
   onMarkFiles,

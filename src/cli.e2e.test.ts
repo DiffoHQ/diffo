@@ -75,6 +75,54 @@ describe.skipIf(!existsSync(cliPath))('diffo binary (e2e smoke)', () => {
     expect(page).toContain('<div id="root">')
   })
 
+  it('posts a commit’s layers through the layers command', { timeout: 30_000 }, async () => {
+    const repo = tempRepo()
+    const git = (...args: string[]) =>
+      execFileSync('git', args, { cwd: repo, encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'] })
+    git('checkout', '-b', 'feature')
+    writeFileSync(join(repo, 'parse.ts'), 'export const parse = 1\n')
+    git('add', '-A')
+    git('commit', '-m', 'Parse and bump')
+    const sha = git('rev-parse', 'HEAD').trim()
+    const port = 4321 + Math.floor(Math.random() * 1000)
+    const dbDir = mkdtempSync(join(tmpdir(), 'diffo-e2e-db-'))
+    cleanups.push(() => rmSync(dbDir, { recursive: true, force: true }))
+    const env = { ...process.env, DIFFO_DB: join(dbDir, 'diffo.db') }
+    const server: ChildProcess = spawn(
+      'node',
+      [cliPath, 'main', '--no-open', '--foreground', '-p', String(port)],
+      { cwd: repo, stdio: ['ignore', 'pipe', 'pipe'], env },
+    )
+    cleanups.push(() => server.kill())
+    await waitForServer(port)
+
+    const posted = execFileSync(
+      'node',
+      [
+        cliPath,
+        'layers',
+        '--json',
+        JSON.stringify({
+          commits: [
+            {
+              sha,
+              layers: [
+                { title: 'Parser', files: ['parse.ts'] },
+                { title: 'Bump', files: ['app.ts'] },
+              ],
+            },
+          ],
+        }),
+      ],
+      { cwd: repo, encoding: 'utf-8', env },
+    )
+    expect(JSON.parse(posted)).toMatchObject({ commits: [{ sha, layers: 2, uncovered: [] }] })
+    const review = (await (await fetch(`http://127.0.0.1:${port}/api/review`)).json()) as {
+      commitLayers?: Record<string, { items: { title: string }[] }>
+    }
+    expect(review.commitLayers?.[sha]?.items.map((l) => l.title)).toEqual(['Parser', 'Bump'])
+  })
+
   it('drives the pull loop end to end: registry discovery, poll, reply, comment, end', {
     timeout: 30_000,
   }, async () => {
