@@ -1034,12 +1034,13 @@ export class ReviewStore {
     listed: readonly CommitMessage[],
     messages: ReadonlyMap<string, CommitMessage>,
     followed: ReadonlyMap<string, FollowedLine>,
+    unsure: ReadonlySet<string> = new Set(),
   ): void {
     const follow = this.lineCommitFollower(listed, messages)
     let changed = false
     const threads = this.state.threads.map((thread) => {
       const anchor = thread.anchor
-      if (anchor.kind !== 'hunk') return thread
+      if (anchor.kind !== 'hunk' || unsure.has(thread.id)) return thread
       const to = follow(anchor.commit)
       const line = to !== anchor.commit ? followed.get(`${thread.id}:${to}`) : undefined
       const fromCommit = line
@@ -1066,27 +1067,31 @@ export class ReviewStore {
     this.commit()
   }
 
-  reconcileCommitHunks(listed: readonly CommitMessage[]): void {
+  reconcileCommitHunks(
+    listed: readonly CommitMessage[],
+    unsure: ReadonlySet<string> = new Set(),
+  ): void {
     const shas = new Set(listed.map((c) => c.sha))
     let changed = false
     const threads = this.state.threads.map((thread) => {
       const anchor = thread.anchor
-      if (anchor.kind !== 'hunk' || anchor.commit === undefined) return thread
+      if (anchor.kind !== 'hunk' || anchor.commit === undefined || unsure.has(thread.id)) {
+        return thread
+      }
       const exists = anchor.commit === UNCOMMITTED || shas.has(anchor.commit)
+      const codeChanged = !exists
       if (thread.state === 'sent' && !exists) {
         changed = true
         return {
           ...thread,
           state: 'addressed' as const,
-          codeChanged: true,
+          codeChanged,
           updatedAt: new Date().toISOString(),
         }
       }
-      if ((thread.state === 'open' || thread.state === 'sent') && thread.codeChanged === exists) {
-        changed = true
-        return { ...thread, codeChanged: !exists }
-      }
-      return thread
+      if ((thread.codeChanged ?? false) === codeChanged) return thread
+      changed = true
+      return { ...thread, codeChanged }
     })
     if (!changed) return
     this.state = { ...this.state, threads }
@@ -1574,7 +1579,8 @@ export function parseAnchor(value: unknown): Anchor | null {
         ? anchor.endLine
         : undefined
     const commit =
-      typeof anchor.commit === 'string' && /^[0-9a-f]{40}$/.test(anchor.commit)
+      typeof anchor.commit === 'string' &&
+      (anchor.commit === UNCOMMITTED || /^[0-9a-f]{40}$/.test(anchor.commit))
         ? anchor.commit
         : undefined
     const fromCommit =

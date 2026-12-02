@@ -151,18 +151,32 @@ export async function listCommitMessages(
   return raw.map(({ sha, subject, body }) => ({ sha, subject, body }))
 }
 
+export interface CommitMessages {
+  found: Map<string, CommitMessage>
+  missing: string[]
+  failed: [string, Error][]
+}
+
 export async function commitMessagesOf(
   root: string,
   shas: readonly string[],
-): Promise<Map<string, CommitMessage>> {
-  const out = new Map<string, CommitMessage>()
+): Promise<CommitMessages> {
+  const out: CommitMessages = { found: new Map(), missing: [], failed: [] }
   for (const sha of shas) {
     try {
       const message = await withGitSlot(() => getCommitMessageAsync(root, sha))
-      out.set(sha, { sha, ...message })
-    } catch {}
+      out.found.set(sha, { sha, ...message })
+    } catch (err) {
+      if (isMissingObject(err)) out.missing.push(sha)
+      else out.failed.push([sha, err as Error])
+    }
   }
   return out
+}
+
+export function isMissingObject(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err)
+  return /bad object|bad revision|unknown revision|not a valid object name/i.test(message)
 }
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/

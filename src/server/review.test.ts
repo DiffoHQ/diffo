@@ -768,6 +768,12 @@ describe('parseReview', () => {
       commit: 'd'.repeat(40),
       fromCommit: sha,
     })
+    pinned.threads[0]!.anchor.commit = 'uncommitted'
+    expect(parseReview(JSON.stringify(pinned))!.threads[0]!.anchor).toMatchObject({
+      commit: 'uncommitted',
+    })
+    pinned.threads[0]!.anchor.commit = 'abc'
+    expect(parseReview(JSON.stringify(pinned))!.threads[0]!.anchor).not.toHaveProperty('commit')
   })
 
   it('anchored lines survive the round trip; a malformed record is dropped, not fatal', () => {
