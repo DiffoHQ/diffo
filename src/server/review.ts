@@ -907,7 +907,7 @@ export class ReviewStore {
   reconcile(currentHunkIds: ReadonlySet<string>): void {
     let changed = false
     const threads = this.state.threads.map((thread) => {
-      if (thread.anchor.kind !== 'hunk') return thread
+      if (thread.anchor.kind !== 'hunk' || thread.anchor.commit !== undefined) return thread
       const exists = currentHunkIds.has(thread.anchor.hunkId)
       if (thread.state === 'sent' && !exists) {
         changed = true
@@ -986,11 +986,9 @@ export class ReviewStore {
     messages: ReadonlyMap<string, CommitMessage>,
   ): (sha: string | undefined) => string | undefined {
     const shas = new Set(listed.map((c) => c.sha))
-    const byMessage = new Map<string, string>()
+    const byMessage = commitWithMessage(listed)
     const bySubject = new Map<string, string | null>()
     for (const c of listed) {
-      const key = messageKey(c.subject.trim(), c.body.trim())
-      if (!byMessage.has(key)) byMessage.set(key, c.sha)
       const subject = c.subject.trim()
       bySubject.set(subject, bySubject.has(subject) ? null : c.sha)
     }
@@ -999,9 +997,7 @@ export class ReviewStore {
       const message = messages.get(sha)
       if (!message) return sha
       return (
-        byMessage.get(messageKey(message.subject.trim(), message.body.trim())) ??
-        bySubject.get(message.subject.trim()) ??
-        sha
+        byMessage(message.subject, message.body) ?? bySubject.get(message.subject.trim()) ?? sha
       )
     }
   }
@@ -1033,20 +1029,53 @@ export class ReviewStore {
     const threads = this.state.threads.map((thread) => {
       const anchor = thread.anchor
       if (anchor.kind !== 'hunk') return thread
-      const fromCommit = follow(anchor.fromCommit)
       const to = follow(anchor.commit)
       const line = to !== anchor.commit ? followed.get(`${thread.id}:${to}`) : undefined
+      const fromCommit = line
+        ? undefined
+        : anchor.commit !== undefined && to !== anchor.commit
+          ? to
+          : follow(anchor.fromCommit)
       if (fromCommit === anchor.fromCommit && !line) return thread
       changed = true
-      const { endLine: _endLine, ...rest } = anchor
+      const { endLine: _endLine, fromCommit: _from, ...rest } = anchor
       return {
         ...thread,
         anchor: {
-          ...(line ? rest : anchor),
+          ...(line
+            ? rest
+            : { ...rest, ...(anchor.endLine !== undefined ? { endLine: anchor.endLine } : {}) }),
           ...(line ? { ...line, commit: to } : {}),
           ...(fromCommit !== undefined ? { fromCommit } : {}),
         },
       }
+    })
+    if (!changed) return
+    this.state = { ...this.state, threads }
+    this.commit()
+  }
+
+  reconcileCommitHunks(listed: readonly CommitMessage[]): void {
+    const shas = new Set(listed.map((c) => c.sha))
+    let changed = false
+    const threads = this.state.threads.map((thread) => {
+      const anchor = thread.anchor
+      if (anchor.kind !== 'hunk' || anchor.commit === undefined) return thread
+      const exists = anchor.commit === UNCOMMITTED || shas.has(anchor.commit)
+      if (thread.state === 'sent' && !exists) {
+        changed = true
+        return {
+          ...thread,
+          state: 'addressed' as const,
+          codeChanged: true,
+          updatedAt: new Date().toISOString(),
+        }
+      }
+      if ((thread.state === 'open' || thread.state === 'sent') && thread.codeChanged === exists) {
+        changed = true
+        return { ...thread, codeChanged: !exists }
+      }
+      return thread
     })
     if (!changed) return
     this.state = { ...this.state, threads }
@@ -1557,7 +1586,6 @@ export function parseAnchor(value: unknown): Anchor | null {
         ? anchor.commit
         : undefined
     const fromCommit =
-      commit === undefined &&
       typeof anchor.fromCommit === 'string' &&
       (anchor.fromCommit === UNCOMMITTED || /^[0-9a-f]{40}$/.test(anchor.fromCommit))
         ? anchor.fromCommit

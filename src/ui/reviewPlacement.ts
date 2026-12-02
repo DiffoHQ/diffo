@@ -221,6 +221,16 @@ export function partitionForCommit(
         if (anchor.commit === sha) placed.push(thread)
         continue
       }
+      if (
+        anchor.commit !== undefined &&
+        anchor.fromCommit !== undefined &&
+        listed.has(anchor.fromCommit)
+      ) {
+        if (anchor.fromCommit === sha) {
+          placed.push({ ...thread, anchor: { kind: 'file', path: anchor.path } })
+        }
+        continue
+      }
       const owner = owners.get(thread.id)
       if (owner) {
         if (owner.sha === sha) placed.push({ ...thread, anchor: owner.anchor })
