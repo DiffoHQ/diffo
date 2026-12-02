@@ -1091,8 +1091,6 @@ export function createApp(
       queue?.layersPosted()
       return c.json({ skipped: true })
     }
-    // A post before the first poll answers the open's ask all the same.
-    queue?.adoptParkedAtOpen()
     // The body is the CLI's `{ items, preset? }`; the shared parser reads the
     // agent's own `{ layers, preset? }`, so the list is handed over under its
     // name.
@@ -1158,6 +1156,8 @@ export function createApp(
       commitPosts.push({ ...entry, files: commit.files, ...(message ? { message } : {}) })
     }
     const stepsPosted = parsed.post.items.length > 0
+    // A post before the first poll answers the open's ask all the same.
+    if (stepsPosted) queue?.adoptParkedAtOpen()
     // The note is the reviewer's, never the agent's: it comes from the ask this
     // post answers. A post nobody asked for keeps the one the layers had, and
     // layers asked for in the reviewer's own words alone follow no preset.
@@ -1258,8 +1258,19 @@ export function createApp(
     })
   }
   const ASK_WARM_WAIT_MS = 10_000
-  const askCommitsSettled = (): Promise<void> =>
-    Promise.race([askWarm, new Promise<void>((r) => setTimeout(r, ASK_WARM_WAIT_MS).unref())])
+  const askCommitsSettled = async (): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        askWarm,
+        new Promise<void>((r) => {
+          timer = setTimeout(r, ASK_WARM_WAIT_MS)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
   if (store) {
     warmAskCommitsQuietly()
     store.subscribe(warmAskCommitsQuietly)

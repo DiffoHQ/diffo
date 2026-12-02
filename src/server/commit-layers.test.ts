@@ -189,6 +189,44 @@ describe('POST /api/review/layers with commits', () => {
     expect(queue.layersRequest()).toBe('outlining')
   })
 
+  it('leaves the open’s parked ask for the next poll when a post holds only commits', async () => {
+    const { app, queue, first } = setup()
+    await app.request('/api/review/layers/request', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ atOpen: true }),
+    })
+    expect(queue.layersRequest()).toBe('queued')
+    await post(app, {
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    })
+    expect(queue.layersRequest()).toBe('queued')
+    const res = await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } })
+    const payload = JSON.parse((await res.text()).trim()) as { kind: string; prompt: string }
+    expect(payload.kind).toBe('layers')
+    expect(payload.prompt).toContain('just opened')
+  })
+
+  it('points the agent at git diff for the uncommitted files past the cap', () => {
+    const lines = commitHunkListLines([
+      {
+        sha: 'uncommitted',
+        subject: 'Uncommitted',
+        files: Array.from({ length: 301 }, (_, i) => ({
+          path: `u${i}.ts`,
+          oldPath: null,
+          status: 'added' as const,
+          kind: 'text' as const,
+          staged: false,
+          hunks: [],
+        })),
+      },
+    ])
+    expect(lines.at(-1)).toContain('`git diff HEAD`')
+  })
+
   it('keeps the steps layers when commits arrive next to them', async () => {
     const { app, review, first } = setup()
     const res = await post(app, {

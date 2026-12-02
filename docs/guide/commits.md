@@ -31,7 +31,9 @@ them at a time, its files in the layer's order.
 
 Lines of the commit that no layer of it claims gather in a last step, *Not in
 any layer*. A rebase or an amend that keeps the commit's message carries its
-layers to the new commit.
+layers to the new commit. When two commits on the branch have the same
+message, the layers of those commits are not carried, because Diffo cannot
+tell which new commit is which.
 
 ## Marks and comments
 

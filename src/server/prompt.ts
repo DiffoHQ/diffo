@@ -51,7 +51,13 @@ import {
   ROLE_NAME_MAX,
   type RoleThread,
 } from '../shared/roles.js'
-import type { Changeset, FileChange, Hunk, PrInfo } from '../shared/types.js'
+import {
+  type Changeset,
+  type FileChange,
+  type Hunk,
+  type PrInfo,
+  UNCOMMITTED,
+} from '../shared/types.js'
 import { effectiveVoice, normalizeVoice } from '../shared/voice.js'
 import type { LayersAsk, Submitted } from './delivery.js'
 import { voiceOf } from './reviewers.js'
@@ -2087,8 +2093,9 @@ export function commitHunkListLines(commits: readonly AskCommit[]): string[] {
       lines.push(`    ${file.path}  ${spans}`)
     }
     if (shown.length < commit.files.length) {
+      const read = commit.sha === UNCOMMITTED ? 'git diff HEAD' : `git show ${commit.sha}`
       lines.push(
-        `    … and ${commit.files.length - shown.length} more files; read them with \`git show ${commit.sha}\``,
+        `    … and ${commit.files.length - shown.length} more files; read them with \`${read}\``,
       )
     }
   }
