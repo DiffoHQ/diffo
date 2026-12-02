@@ -94,6 +94,15 @@ describe.skipIf(!existsSync(cliPath))('diffo binary (e2e smoke)', () => {
     )
     cleanups.push(() => server.kill())
     await waitForServer(port)
+    const settings = (await (await fetch(`http://127.0.0.1:${port}/api/settings`)).json()) as {
+      layersPresets: Record<string, unknown>
+    }
+    const onRequest = await fetch(`http://127.0.0.1:${port}/api/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ layersPresets: { ...settings.layersPresets, atOpen: 'request' } }),
+    })
+    expect(onRequest.status).toBe(200)
 
     const run = (args: string[], input?: string) =>
       new Promise<{ code: number | null; stdout: string; stderr: string }>((resolvePromise) => {
