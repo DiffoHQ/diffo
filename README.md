@@ -7,6 +7,8 @@
   </picture>
 </a>
 
+# Diffo: live code review for code Claude Code, Codex and Cursor wrote
+
 Ask your agent for a review. You get the change in **layers**, in the order it should be
 read, and **the agent on the other end of every comment**: it answers on the line and fixes
 while you read. When a change is too big to read, you read **only the lines that matter**.
