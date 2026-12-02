@@ -53,6 +53,7 @@ import {
   useReviewerRoles,
 } from './api.js'
 import { copyText } from './clipboard.js'
+import { commitLayerFor, nextUnreadStop, stepCommitStop } from './commitLayerNav.js'
 import { AgentNotices } from './components/AgentNotices.js'
 import { AgentsPanel } from './components/AgentsPanel.js'
 import { ArtifactViewer } from './components/ArtifactViewer.js'
@@ -958,6 +959,8 @@ function Review() {
         )
   const activeCommitLayer =
     inCommits && commitLayerIndex >= 0 ? commitLayersResolved[commitLayerIndex] : undefined
+  const commitShaRef = useRef<string | undefined>(activeCommit?.sha)
+  commitShaRef.current = activeCommit?.sha
 
   // The pane's file order: the active layer's files as the agent listed them,
   // every one of them — the outline is the narrowing, so the filters step
@@ -1015,6 +1018,7 @@ function Review() {
   }, [])
 
   const goCommit = useCallback((sha: string, layer: string | null = null) => {
+    commitShaRef.current = sha
     setActiveCommitSha(sha)
     setActiveCommitLayerKey(layer)
     setOpenDecision(null)
@@ -1027,22 +1031,15 @@ function Review() {
   }, [])
 
   const stepCommit = useCallback(
-    (dir: 1 | -1): { sha: string; layer: string | null; title: string } | null => {
-      const inLayer = commitLayersResolved[commitLayerIndex + dir]
-      if (activeCommit && activeCommitLayer && inLayer) {
-        return { sha: activeCommit.sha, layer: layerKey(inLayer), title: inLayer.title }
-      }
-      const c = commitList[commitIndex + dir]
-      return c ? { sha: c.sha, layer: null, title: c.subject } : null
-    },
-    [
-      commitLayersResolved,
-      commitLayerIndex,
-      activeCommit,
-      activeCommitLayer,
-      commitList,
-      commitIndex,
-    ],
+    (dir: 1 | -1) =>
+      stepCommitStop(
+        commitList,
+        commitIndex,
+        commitLayersBySha,
+        activeCommitLayer ? commitLayerIndex : -1,
+        dir,
+      ),
+    [commitList, commitIndex, commitLayersBySha, activeCommitLayer, commitLayerIndex],
   )
 
   // While reading in layers, a file opens inside its layer: a rail pick, a
@@ -1050,6 +1047,11 @@ function Review() {
   // is flat and there is nothing to switch.
   const enterLayerFor = useCallback(
     (path: string, hunkId?: string) => {
+      if (inCommits) {
+        const layers = commitLayersBySha.get(commitShaRef.current ?? '') ?? EMPTY_LAYERS
+        setActiveCommitLayerKey((prev) => commitLayerFor(layers, prev, path, hunkId))
+        return
+      }
       if (!inLayers) return
       // A split file: the step that shows this hunk, when one is known. The
       // active layer holds the file whole or holds this part — stay.
@@ -1063,7 +1065,16 @@ function Review() {
         (hunkId !== undefined ? hunkLayers.get(hunkId) : undefined) ?? layersByPathFirst.get(path)
       if (target && target !== activeLayerFull) goLayer(resolvedLayers.indexOf(target))
     },
-    [inLayers, activeLayerFull, hunkLayers, layersByPathFirst, resolvedLayers, goLayer],
+    [
+      inCommits,
+      commitLayersBySha,
+      inLayers,
+      activeLayerFull,
+      hunkLayers,
+      layersByPathFirst,
+      resolvedLayers,
+      goLayer,
+    ],
   )
 
   // A mechanical layer's files arrive folded — fold, never hide — each time the
@@ -1911,13 +1922,23 @@ function Review() {
     if (inCommits) {
       // Like the outline: this commit first, then on into the next one with
       // something unread, as far as the diffs have loaded.
-      file = activeCommitFiles!.find(unread)
-      for (let i = commitIndex + 1; !file && i < commitList.length; i++) {
-        const hit = commitDiffs.get(commitList[i]!.sha)?.find(unread)
-        if (hit) {
-          file = hit
-          goCommit(commitList[i]!.sha)
-        }
+      const stop = nextUnreadStop(
+        commitList.map((c) => ({
+          sha: c.sha,
+          files: c.sha === activeCommit?.sha ? activeCommitFiles : commitDiffs.get(c.sha),
+        })),
+        commitIndex,
+        commitLayersBySha,
+        commitLayerIndex,
+        viewed,
+        layerList,
+      )
+      if (stop) {
+        file = stop.file
+        firstHunk = stop.hunk
+        if (stop.sha === activeCommit?.sha) {
+          if (stop.layer !== null) setActiveCommitLayerKey(stop.layer)
+        } else goCommit(stop.sha, stop.layer)
       }
     } else if (inLayers) {
       // From the Overview the plan starts at layer 1. A file the layer holds
@@ -1959,7 +1980,10 @@ function Review() {
     goLayer,
     scrollToFile,
     inCommits,
+    activeCommit,
     activeCommitFiles,
+    commitLayersBySha,
+    commitLayerIndex,
     commitIndex,
     commitList,
     commitDiffs,

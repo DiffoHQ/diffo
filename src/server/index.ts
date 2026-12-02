@@ -16,6 +16,7 @@ import {
   REPORT_ISSUES_MAX,
 } from '../shared/artifacts.js'
 import {
+  claimsOf,
   describeUncovered,
   formatSpan,
   hunkHeadSpan,
@@ -1112,12 +1113,36 @@ export function createApp(
       message?: AnchoredCommit
     }[] = []
     for (const entry of parsed.post.commits ?? []) {
-      const commit = await getCommitChangeset(ctx.root, ctx.spec, entry.sha).catch(() => null)
+      let commit: Awaited<ReturnType<typeof getCommitChangeset>>
+      try {
+        commit = await getCommitChangeset(ctx.root, ctx.spec, entry.sha)
+      } catch (err) {
+        return c.json(
+          { error: `commit ${entry.sha.slice(0, 7)}: git failed: ${(err as Error).message}` },
+          500,
+        )
+      }
       if (!commit) {
         return c.json(
           { error: `commit ${entry.sha.slice(0, 7)}: not one of this changeset's commits` },
           400,
         )
+      }
+      if (entry.sha !== UNCOMMITTED) {
+        const paths = new Set(
+          commit.files.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path])),
+        )
+        const outside = [
+          ...new Set(entry.items.flatMap((l) => claimsOf(l).map((claim) => claim.path))),
+        ].filter((path) => !paths.has(path))
+        if (outside.length > 0) {
+          return c.json(
+            {
+              error: `commit ${entry.sha.slice(0, 7)}: not in this commit's diff: ${outside.join(', ')}`,
+            },
+            400,
+          )
+        }
       }
       const overlap = sharedByLayers(entry.items, commit.files)
       if (overlap.length > 0) {
@@ -1141,7 +1166,10 @@ export function createApp(
     // A draft answers nothing yet: the ask stands until the full post, and
     // only lends the draft its note and preset.
     const draft = parsed.post.draft === true
-    const asked = (draft ? queue?.peekLayersAsk() : queue?.takeLayersAsk()) ?? null
+    const asked = !stepsPosted
+      ? null
+      : ((draft ? queue?.peekLayersAsk() : queue?.takeLayersAsk()) ?? null)
+    const stepsOwed = !stepsPosted && queue?.peekLayersAsk() != null
     const prior = review.get().layers
     const kept = asked === null || asked.kind === 'add'
     const note = kept ? prior?.note : asked.note
@@ -1168,8 +1196,10 @@ export function createApp(
     // The post answers a standing request, if there was one: "Outlining…" gives
     // way to the outline, and the agent is back in the re-poll grace. A draft
     // only restarts the stall clock: the full post is still owed.
-    if (draft) queue?.layersDrafted()
-    else queue?.layersPosted()
+    if (stepsPosted) {
+      if (draft) queue?.layersDrafted()
+      else queue?.layersPosted()
+    }
     // Gaps don't refuse the post: the changeset can move while the agent
     // outlines. The agent hears them in the ack and re-posts; until then the
     // reviewer reads them in the trailing layer.
@@ -1178,9 +1208,13 @@ export function createApp(
         ? { layers, uncovered: uncoveredByLayers(layers.items, files).map(describeUncovered) }
         : { uncovered: [] }),
       ...(commitsAck.length > 0 ? { commits: commitsAck } : {}),
-      ...(sent && !named && asked?.kind !== 'own'
-        ? { note: `no layers preset "${sent.id}": posted as following none` }
-        : {}),
+      ...(stepsOwed
+        ? {
+            note: 'the reviewer asked for layers: a post with only commits does not answer that ask; post the steps too',
+          }
+        : sent && !named && asked?.kind !== 'own'
+          ? { note: `no layers preset "${sent.id}": posted as following none` }
+          : {}),
     })
   })
 
@@ -1203,6 +1237,8 @@ export function createApp(
       if (pass === askPass) askCommits = []
       return
     }
+    const listed = new Set(commits.map((c) => c.sha))
+    for (const sha of commitDiffCache.keys()) if (!listed.has(sha)) commitDiffCache.delete(sha)
     const next: AskCommit[] = []
     for (const commit of commits) {
       let files = commit.sha === UNCOMMITTED ? undefined : commitDiffCache.get(commit.sha)
@@ -1214,11 +1250,16 @@ export function createApp(
     }
     if (pass === askPass) askCommits = next
   }
+  let askWarm: Promise<void> = Promise.resolve()
   const warmAskCommitsQuietly = () => {
-    warmAskCommits().catch(() => {
-      askCommits = []
+    const pass = askPass + 1
+    askWarm = warmAskCommits().catch(() => {
+      if (pass === askPass) askCommits = []
     })
   }
+  const ASK_WARM_WAIT_MS = 10_000
+  const askCommitsSettled = (): Promise<void> =>
+    Promise.race([askWarm, new Promise<void>((r) => setTimeout(r, ASK_WARM_WAIT_MS).unref())])
   if (store) {
     warmAskCommitsQuietly()
     store.subscribe(warmAskCommitsQuietly)
@@ -2374,6 +2415,7 @@ export function createApp(
           }
           const snapshot = queue.take()
           if (!snapshot) continue
+          if (snapshot.kind === 'layers') await askCommitsSettled()
           const inner = pollPayload(snapshot)
           // What was handed over before this and is still unanswered rides
           // every payload, so the agent is never more than one poll away from
