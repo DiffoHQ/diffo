@@ -194,7 +194,7 @@ export async function followCommitLine(
   to: string,
 ): Promise<FollowedLine | null> {
   const [a, b] = anchor.side === 'new' ? [from, to] : [`${from}^`, `${to}^`]
-  try {
+  {
     const diff = await withGitSlot(() => getFileDiffAsync(root, a, b, anchor.path))
     const line = lineThroughDiff(diff, anchor.line)
     if (line === null) return null
@@ -210,7 +210,5 @@ export async function followCommitLine(
       )
     if (!hunk) return null
     return { hunkId: hunk.id, line, ...(endLine !== undefined ? { endLine } : {}) }
-  } catch {
-    return null
   }
 }

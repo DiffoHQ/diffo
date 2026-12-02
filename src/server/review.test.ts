@@ -762,6 +762,12 @@ describe('parseReview', () => {
     for (const bad of ['abc', 7, null]) {
       expect(parseReview(stored(bad))!.threads[0]!.anchor).not.toHaveProperty('fromCommit')
     }
+    const pinned = JSON.parse(stored(sha)) as { threads: { anchor: Record<string, unknown> }[] }
+    pinned.threads[0]!.anchor.commit = 'd'.repeat(40)
+    expect(parseReview(JSON.stringify(pinned))!.threads[0]!.anchor).toMatchObject({
+      commit: 'd'.repeat(40),
+      fromCommit: sha,
+    })
   })
 
   it('anchored lines survive the round trip; a malformed record is dropped, not fatal', () => {

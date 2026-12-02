@@ -15,8 +15,8 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
   commit that touched its file. After a rebase or an amend, a comment on a
   commit's line follows the commit, the way a pull request's comments follow
   its diff: its line is moved through `git diff` from the old commit to the
-  new one. When its lines themselves changed, it stays on its file as
-  outdated. The commit is found by its message, or by its subject alone when
+  new one. When its lines themselves changed, it stays outdated on its file,
+  in the new commit only. The commit is found by its message, or by its subject alone when
   only the body changed and no other commit has that subject.
 
 ## [0.40.0] — 2026-12-10

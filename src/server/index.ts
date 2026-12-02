@@ -3765,6 +3765,7 @@ export function startServer(options: ServerContext & { port: number }) {
   // A later change's listing wins: an earlier one that lands after it is stale.
   let commitPass = 0
   const oldCommitMessages = new Map<string, CommitMessage>()
+  const lostCommits = new Set<string>()
   const followedLines = new Map<string, FollowedLine | null>()
   const reconcileCommits = () => {
     const state = review.get()
@@ -3780,26 +3781,42 @@ export function startServer(options: ServerContext & { port: number }) {
       .then(async (listed) => {
         if (pass !== commitPass) return
         review.reconcileCommits(listed)
-        const stale = review.staleLineCommits(listed)
-        if (stale.length === 0) return
-        const found = await commitMessagesOf(
-          options.root,
-          stale.filter((sha) => !oldCommitMessages.has(sha)),
-        )
-        for (const [sha, message] of found) oldCommitMessages.set(sha, message)
-        if (pass !== commitPass) return
-        for (const move of review.lineCommitMoves(listed, oldCommitMessages)) {
-          const key = `${move.id}:${move.to}`
-          if (followedLines.has(key)) continue
-          followedLines.set(
-            key,
-            await followCommitLine(options.root, move.anchor, move.from, move.to),
+        const stale = new Set(review.staleLineCommits(listed))
+        for (const sha of oldCommitMessages.keys())
+          if (!stale.has(sha)) oldCommitMessages.delete(sha)
+        for (const sha of lostCommits) if (!stale.has(sha)) lostCommits.delete(sha)
+        if (stale.size > 0) {
+          const wanted = [...stale].filter(
+            (sha) => !oldCommitMessages.has(sha) && !lostCommits.has(sha),
           )
+          const found = await commitMessagesOf(options.root, wanted)
+          for (const sha of wanted) {
+            const message = found.get(sha)
+            if (message) oldCommitMessages.set(sha, message)
+            else lostCommits.add(sha)
+          }
+          if (pass !== commitPass) return
+          const moves = review.lineCommitMoves(listed, oldCommitMessages)
+          const keys = new Set(moves.map((move) => `${move.id}:${move.to}`))
+          for (const key of followedLines.keys()) if (!keys.has(key)) followedLines.delete(key)
+          for (const move of moves) {
+            const key = `${move.id}:${move.to}`
+            if (followedLines.has(key)) continue
+            try {
+              followedLines.set(
+                key,
+                await followCommitLine(options.root, move.anchor, move.from, move.to),
+              )
+            } catch (err) {
+              log(`comment not followed to ${move.to.slice(0, 7)}: ${(err as Error).message}`)
+            }
+          }
+          if (pass !== commitPass) return
+          const followed = new Map<string, FollowedLine>()
+          for (const [key, line] of followedLines) if (line) followed.set(key, line)
+          review.reconcileLineCommits(listed, oldCommitMessages, followed)
         }
-        if (pass !== commitPass) return
-        const followed = new Map<string, FollowedLine>()
-        for (const [key, line] of followedLines) if (line) followed.set(key, line)
-        review.reconcileLineCommits(listed, oldCommitMessages, followed)
+        review.reconcileCommitHunks(listed)
       })
       .catch((err: Error) => log(`commit threads not reconciled: ${err.message}`))
   }

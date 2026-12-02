@@ -75,6 +75,28 @@ async function followLines(root: string, review: ReviewStore) {
     if (line) followed.set(`${move.id}:${move.to}`, line)
   }
   review.reconcileLineCommits(listed, messages, followed)
+  review.reconcileCommitHunks(listed)
+}
+
+async function commitThread(
+  ctx: ReturnType<typeof setup>,
+  sha: string,
+  path: string,
+  anchor: { side: 'old' | 'new'; line: number; endLine?: number },
+) {
+  const own = await ctx.app.request(`/api/commits/${sha}`)
+  const files = ((await own.json()) as { files: { path: string; hunks: { id: string }[] }[] }).files
+  const hunk = files.find((f) => f.path === path)!.hunks[0]!
+  const res = await ctx.app.request('/api/review/threads', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      anchor: { kind: 'hunk', hunkId: hunk.id, path, ...anchor },
+      text: 'why?',
+      commit: sha,
+    }),
+  })
+  expect(res.status).toBe(200)
 }
 
 describe('ReviewStore.reconcileLineCommits', () => {
@@ -150,8 +172,115 @@ describe('ReviewStore.reconcileLineCommits', () => {
 
     writeFileSync(join(root, 'week.ts'), 'z\na\nb\nc\ne\n')
     git(root, 'commit', '-a', '--amend', '--no-edit')
+    const changed = git(root, 'rev-parse', 'HEAD').trim()
     await followLines(root, review)
-    expect(review.get().threads[0]!.anchor).toEqual(moved)
+    expect(review.get().threads[0]!.anchor).toEqual({ ...moved, fromCommit: changed })
+    expect(review.get().threads[0]!.codeChanged).toBe(true)
+  })
+
+  it('does not move a comment to another commit with the same full message', async () => {
+    const ctx = setup()
+    const { review, store, root } = ctx
+    writeFileSync(join(root, 'w.ts'), 'a\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-m', 'wip')
+    writeFileSync(join(root, 'w.ts'), 'a\nb\n')
+    git(root, 'commit', '-a', '-m', 'wip')
+    const last = git(root, 'rev-parse', 'HEAD').trim()
+    await store.refresh()
+    await commitThread(ctx, last, 'w.ts', { side: 'new', line: 2 })
+    writeFileSync(join(root, 'other.ts'), 'o\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '--amend', '--no-edit')
+    await followLines(root, review)
+    const anchor = review.get().threads[0]!.anchor
+    expect(anchor).toMatchObject({ commit: last, line: 2 })
+    expect(anchor).not.toHaveProperty('fromCommit')
+  })
+
+  it('follows a deleted line through the parent diff, after a rebase onto a changed parent', async () => {
+    const ctx = setup()
+    const { review, store, root } = ctx
+    writeFileSync(join(root, 'week.ts'), 'a\nb\nc\nd\ne\nf\ng\nh\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-m', 'Start the week')
+    writeFileSync(join(root, 'week.ts'), 'a\nb\nc\nd\ne\nf\nh\n')
+    git(root, 'commit', '-a', '-m', 'Drop g')
+    const drop = git(root, 'rev-parse', 'HEAD').trim()
+    await store.refresh()
+    await commitThread(ctx, drop, 'week.ts', { side: 'old', line: 7 })
+    git(root, 'reset', '-q', '--hard', 'HEAD~1')
+    writeFileSync(join(root, 'week.ts'), 'z\na\nb\nc\nd\ne\nf\ng\nh\n')
+    git(root, 'commit', '-a', '--amend', '--no-edit')
+    git(root, 'cherry-pick', drop)
+    const picked = git(root, 'rev-parse', 'HEAD').trim()
+    await followLines(root, review)
+    expect(review.get().threads[0]!.anchor).toMatchObject({ commit: picked, side: 'old', line: 8 })
+    expect(review.get().threads[0]!.codeChanged).toBeFalsy()
+  })
+
+  it('moves both ends of a range', async () => {
+    const ctx = setup()
+    const { review, store, root } = ctx
+    writeFileSync(join(root, 'week.ts'), 'a\nb\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-m', 'Start the week')
+    writeFileSync(join(root, 'week.ts'), 'a\nb\nc\nd\n')
+    git(root, 'commit', '-a', '-m', 'End the week')
+    const last = git(root, 'rev-parse', 'HEAD').trim()
+    await store.refresh()
+    await commitThread(ctx, last, 'week.ts', { side: 'new', line: 3, endLine: 4 })
+    writeFileSync(join(root, 'week.ts'), 'a\nb\ny\nc\nd\n')
+    git(root, 'commit', '-a', '--amend', '--no-edit')
+    const amended = git(root, 'rev-parse', 'HEAD').trim()
+    await followLines(root, review)
+    expect(review.get().threads[0]!.anchor).toMatchObject({ commit: amended, line: 4, endLine: 5 })
+  })
+
+  it('leaves a comment outdated in the new commit when its file is gone from it', async () => {
+    const { review, root, last } = await weekThread()
+    git(root, 'rm', '-q', 'week.ts')
+    git(root, 'commit', '--amend', '--no-edit')
+    const amended = git(root, 'rev-parse', 'HEAD').trim()
+    await followLines(root, review)
+    expect(review.get().threads[0]!.anchor).toMatchObject({ commit: last, fromCommit: amended })
+    expect(review.get().threads[0]!.codeChanged).toBe(true)
+  })
+
+  it('leaves a comment outdated when its old commit can no longer be read', async () => {
+    const { review, root, last } = await weekThread()
+    git(root, 'commit', '--amend', '-m', 'Close the week')
+    git(root, 'reflog', 'expire', '--expire=now', '--all')
+    git(root, 'gc', '-q', '--prune=now')
+    await followLines(root, review)
+    expect(review.get().threads[0]!.anchor).toMatchObject({ commit: last, line: 4 })
+    expect(review.get().threads[0]!.codeChanged).toBe(true)
+  })
+
+  it('keeps a comment made in a commit with that commit when the commits are reordered, and not after a squash', async () => {
+    const { app, review, store, root, first, second } = setup()
+    await store.refresh()
+    const hunk = store.get().files.find((f) => f.path === 'weekday.ts')!.hunks[0]!
+    await app.request('/api/review/threads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        anchor: { kind: 'hunk', hunkId: hunk.id, path: 'weekday.ts', side: 'new', line: 1 },
+        text: 'why one?',
+        commit: second,
+      }),
+    })
+    git(root, 'reset', '-q', '--hard', 'main')
+    git(root, 'cherry-pick', second)
+    const moved = git(root, 'rev-parse', 'HEAD').trim()
+    git(root, 'cherry-pick', first)
+    await followLines(root, review)
+    expect(review.get().threads[0]!.anchor).toMatchObject({ fromCommit: moved })
+
+    git(root, 'reset', '-q', '--soft', 'main')
+    git(root, 'commit', '-q', '-m', 'Parse dates and weekdays')
+    await followLines(root, review)
+    expect(review.get().threads[0]!.anchor).toMatchObject({ fromCommit: moved })
   })
 
   it('does not follow a subject that two commits share', async () => {
@@ -173,5 +302,34 @@ describe('lineThroughDiff', () => {
     expect(lineThroughDiff(diff, 6)).toBeNull()
     expect(lineThroughDiff(diff, 7)).toBe(8)
     expect(lineThroughDiff('', 3)).toBe(3)
+  })
+
+  it('keeps a line that an insertion right after it does not touch, and shifts a line past the last hunk', () => {
+    const insert = '@@ -5,0 +6,2 @@\n+x\n+y'
+    expect(lineThroughDiff(insert, 5)).toBe(5)
+    expect(lineThroughDiff(insert, 6)).toBe(8)
+    expect(lineThroughDiff(insert, 500)).toBe(502)
+  })
+})
+
+describe('ReviewStore.reconcile with a line numbered in a commit', () => {
+  it('does not read a commit’s own hunk as gone from the full diff', async () => {
+    const { review, root, last } = await (async () => {
+      const ctx = setup()
+      writeFileSync(join(ctx.root, 'week.ts'), 'a\n')
+      git(ctx.root, 'add', '-A')
+      git(ctx.root, 'commit', '-m', 'Start the week')
+      writeFileSync(join(ctx.root, 'week.ts'), 'a\nb\n')
+      git(ctx.root, 'commit', '-a', '-m', 'End the week')
+      const sha = git(ctx.root, 'rev-parse', 'HEAD').trim()
+      await ctx.store.refresh()
+      await commitThread(ctx, sha, 'week.ts', { side: 'new', line: 2 })
+      return { ...ctx, last: sha }
+    })()
+    review.reconcile(new Set())
+    expect(review.get().threads[0]!.codeChanged).toBeFalsy()
+    review.reconcileCommitHunks(await listCommitMessages(root, SPEC))
+    expect(review.get().threads[0]!.anchor).toMatchObject({ commit: last })
+    expect(review.get().threads[0]!.codeChanged).toBeFalsy()
   })
 })

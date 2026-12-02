@@ -338,6 +338,26 @@ describe('partitionForCommit', () => {
     ).toEqual(['t'])
   })
 
+  it('puts an outdated commit-numbered anchor on its file in the commit it was matched to only', () => {
+    const t = thread({
+      kind: 'hunk',
+      hunkId: 'old',
+      path: 'a.ts',
+      side: 'new',
+      line: 1,
+      commit: 'c'.repeat(40),
+      fromCommit: second,
+    })
+    expect(place([t], first, [c1]).byFile.size).toBe(0)
+    expect(
+      place([t], second, [c2])
+        .byFile.get('a.ts')
+        ?.map((x) => x.id),
+    ).toEqual(['t'])
+    const lost = thread({ ...t.anchor, fromCommit: 'd'.repeat(40) } as ReviewThread['anchor'])
+    expect(place([lost], first, [c1]).byFile.get('a.ts')?.length).toBe(1)
+  })
+
   it('keeps a commit-numbered anchor in its own commit only', () => {
     const t = thread({
       kind: 'hunk',

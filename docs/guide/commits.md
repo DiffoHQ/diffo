@@ -44,8 +44,8 @@ the way a pull request's comments follow its diff:
   it is the one with the same subject, if no other commit has that subject.
 - The comment's line moves through `git diff` from the old commit to the new
   one, so lines added or removed above it move it up or down.
-- When the commented lines themselves changed, the comment stays on its file,
-  outdated, with the code it was made on.
+- When the commented lines themselves changed, the comment stays on its file in
+  the new commit, outdated, with the code it was made on.
 
 The commit's message heads the commit, its body rendered as Markdown. To
 comment on the commit itself (a subject that misleads, a body that says what
