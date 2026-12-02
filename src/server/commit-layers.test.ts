@@ -661,6 +661,44 @@ describe('the commit reconciler', () => {
     expect(reconciler.cached().lost).toBe(0)
   })
 
+  it('prunes its cached results when a thread stays on a commit that is no longer old', async () => {
+    const moved = await weekThreadCtx()
+    const amended = amendTop(moved.root)
+    const follower = createCommitReconciler(moved.root, SPEC, moved.review, () => {}, realDeps)
+    await follower.run()
+    expect(moved.review.get().threads[0]!.anchor).toMatchObject({ commit: amended })
+    expect(follower.cached().followed).toBe(1)
+    await follower.run()
+    expect(follower.cached()).toEqual({ messages: 0, lost: 0, followed: 0 })
+
+    const gone = await weekThreadCtx()
+    amendTop(gone.root)
+    const loser = createCommitReconciler(gone.root, SPEC, gone.review, () => {}, {
+      ...realDeps,
+      messagesOf: async (_root, shas) => ({ found: new Map(), missing: [...shas], failed: [] }),
+    })
+    await loser.run()
+    expect(loser.cached().lost).toBe(1)
+    git(gone.root, 'reset', '-q', '--hard', gone.last)
+    await loser.run()
+    expect(loser.cached()).toEqual({ messages: 0, lost: 0, followed: 0 })
+
+    const busy = await weekThreadCtx()
+    const busyAmended = amendTop(busy.root)
+    const logs: string[] = []
+    const stuck = createCommitReconciler(busy.root, SPEC, busy.review, (l) => logs.push(l), {
+      ...realDeps,
+      follow: () => Promise.reject(new Error('fatal: Unable to create index.lock')),
+    })
+    await stuck.run()
+    expect(logs).toHaveLength(1)
+    git(busy.root, 'reset', '-q', '--hard', busy.last)
+    await stuck.run()
+    git(busy.root, 'reset', '-q', '--hard', busyAmended)
+    await stuck.run()
+    expect(logs).toHaveLength(2)
+  })
+
   it('caches a follow that git cannot do, and asks git once', async () => {
     const ctx = await weekThreadCtx()
     amendTop(ctx.root)

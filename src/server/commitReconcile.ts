@@ -71,9 +71,9 @@ export function createCommitReconciler(
     const wanted = [...stale].filter((sha) => !oldMessages.has(sha) && !lostCommits.has(sha))
     if (wanted.length > 0) {
       const { found, missing, failed } = await deps.messagesOf(root, wanted)
-      if (pass !== latest) return
       for (const [sha, message] of found) oldMessages.set(sha, message)
       for (const sha of missing) lostCommits.add(sha)
+      if (pass !== latest) return
       for (const [sha, err] of failed) {
         unreadable.add(sha)
         logOnce(`message:${sha}`, `commit ${sha.slice(0, 7)} not read: ${err.message}`)
