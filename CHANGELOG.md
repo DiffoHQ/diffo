@@ -24,7 +24,8 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
   commit's line follows the commit, the way a pull request's comments follow
   its diff: its line is moved through `git diff` from the old commit to the
   new one. When its lines themselves changed, it stays outdated on its file,
-  in the new commit only. The commit is found by its message, or by its subject alone when
+  in the new commit only; if the new commit no longer changes that file, it
+  reads on the Files tab. The commit is found by its message, or by its subject alone when
   only the body changed and no other commit has that subject.
 
 ## [0.36.0] — 2026-11-28

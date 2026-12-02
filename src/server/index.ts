@@ -89,13 +89,11 @@ import {
 import { type ChangesetSpec, type FileChange, type PrInfo, UNCOMMITTED } from '../shared/types.js'
 import { normalizeVoice, VOICE_MAX } from '../shared/voice.js'
 import { VERSION } from '../version.js'
+import { createCommitReconciler } from './commitReconcile.js'
 import {
-  commitMessagesOf,
-  followCommitLine,
   getCommitChangeset,
   getCommitMessage,
   isListedCommit,
-  listCommitMessages,
   listCommits,
   withGitSlot,
 } from './commits.js'
@@ -168,7 +166,7 @@ import {
   specLine,
   timeoutMessage,
 } from './prompt.js'
-import { type CommitMessage, type FollowedLine, parseAnchor, ReviewStore } from './review.js'
+import { parseAnchor, ReviewStore } from './review.js'
 import {
   parseHubSnapshot,
   parseProgress,
@@ -3666,64 +3664,8 @@ export function startServer(options: ServerContext & { port: number }) {
   // knows the branch's commits, so this runs after the hunk pass, and only when
   // there is a commit thread to move.
   // A later change's listing wins: an earlier one that lands after it is stale.
-  let commitPass = 0
-  const oldCommitMessages = new Map<string, CommitMessage>()
-  const lostCommits = new Set<string>()
-  const followedLines = new Map<string, FollowedLine | null>()
-  const reconcileCommits = () => {
-    const state = review.get()
-    const onCommit = state.threads.some(
-      (t) =>
-        t.anchor.kind === 'commit' ||
-        (t.anchor.kind === 'hunk' &&
-          (t.anchor.commit !== undefined || t.anchor.fromCommit !== undefined)),
-    )
-    if (!state.commitLayers && !onCommit) return
-    const pass = ++commitPass
-    void listCommitMessages(options.root, options.spec)
-      .then(async (listed) => {
-        if (pass !== commitPass) return
-        review.reconcileCommits(listed)
-        review.reconcileCommitLayers(listed)
-        const stale = new Set(review.staleLineCommits(listed))
-        for (const sha of oldCommitMessages.keys())
-          if (!stale.has(sha)) oldCommitMessages.delete(sha)
-        for (const sha of lostCommits) if (!stale.has(sha)) lostCommits.delete(sha)
-        if (stale.size > 0) {
-          const wanted = [...stale].filter(
-            (sha) => !oldCommitMessages.has(sha) && !lostCommits.has(sha),
-          )
-          const found = await commitMessagesOf(options.root, wanted)
-          for (const sha of wanted) {
-            const message = found.get(sha)
-            if (message) oldCommitMessages.set(sha, message)
-            else lostCommits.add(sha)
-          }
-          if (pass !== commitPass) return
-          const moves = review.lineCommitMoves(listed, oldCommitMessages)
-          const keys = new Set(moves.map((move) => `${move.id}:${move.to}`))
-          for (const key of followedLines.keys()) if (!keys.has(key)) followedLines.delete(key)
-          for (const move of moves) {
-            const key = `${move.id}:${move.to}`
-            if (followedLines.has(key)) continue
-            try {
-              followedLines.set(
-                key,
-                await followCommitLine(options.root, move.anchor, move.from, move.to),
-              )
-            } catch (err) {
-              log(`comment not followed to ${move.to.slice(0, 7)}: ${(err as Error).message}`)
-            }
-          }
-          if (pass !== commitPass) return
-          const followed = new Map<string, FollowedLine>()
-          for (const [key, line] of followedLines) if (line) followed.set(key, line)
-          review.reconcileLineCommits(listed, oldCommitMessages, followed)
-        }
-        review.reconcileCommitHunks(listed)
-      })
-      .catch((err: Error) => log(`commit threads not reconciled: ${err.message}`))
-  }
+  const commitReconciler = createCommitReconciler(options.root, options.spec, review, log)
+  const reconcileCommits = commitReconciler.schedule
   const unsubscribeReconcile = store.subscribe((changeset) => {
     // A checkout under a running server is a change of work: swap to that branch's
     // review before reconciling, or new hunks meet the old branch's threads.

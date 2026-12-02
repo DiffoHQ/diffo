@@ -59,7 +59,10 @@ the way a pull request's comments follow its diff:
 - The comment's line moves through `git diff` from the old commit to the new
   one, so lines added or removed above it move it up or down.
 - When the commented lines themselves changed, the comment stays on its file in
-  the new commit, outdated, with the code it was made on.
+  the new commit, outdated, with the code it was made on. If the new commit no
+  longer changes that file, the comment reads on the Files tab.
+- When two commits on the branch have the same message, a comment on one of
+  them does not move, and it shows as outdated.
 
 The commit's message heads the commit, its body rendered as Markdown. To
 comment on the commit itself (a subject that misleads, a body that says what

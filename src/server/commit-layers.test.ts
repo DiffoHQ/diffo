@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ChangesetSpec } from '../shared/types.js'
+import { createCommitReconciler } from './commitReconcile.js'
 import {
   commitMessagesOf,
   followCommitLine,
@@ -14,7 +15,7 @@ import { DiffoDb } from './db.js'
 import { DeliveryQueue } from './delivery.js'
 import { createApp } from './index.js'
 import { buildLayersRequestPrompt, commitHunkListLines } from './prompt.js'
-import { type FollowedLine, parseReview, ReviewStore } from './review.js'
+import { parseReview, ReviewStore } from './review.js'
 import { ChangesetStore } from './store.js'
 
 const cleanups: (() => void)[] = []
@@ -304,15 +305,7 @@ describe('parseReview with commit layers', () => {
 })
 
 async function followLines(root: string, review: ReviewStore) {
-  const listed = await listCommitMessages(root, SPEC)
-  const messages = await commitMessagesOf(root, review.staleLineCommits(listed))
-  const followed = new Map<string, FollowedLine>()
-  for (const move of review.lineCommitMoves(listed, messages)) {
-    const line = await followCommitLine(root, move.anchor, move.from, move.to)
-    if (line) followed.set(`${move.id}:${move.to}`, line)
-  }
-  review.reconcileLineCommits(listed, messages, followed)
-  review.reconcileCommitHunks(listed)
+  await createCommitReconciler(root, SPEC, review, () => {}).run()
 }
 
 async function commitThread(
@@ -433,6 +426,43 @@ describe('ReviewStore.reconcileLineCommits', () => {
     const anchor = review.get().threads[0]!.anchor
     expect(anchor).toMatchObject({ commit: last, line: 2 })
     expect(anchor).not.toHaveProperty('fromCommit')
+    expect(review.get().threads[0]!.codeChanged).toBe(true)
+  })
+
+  it('moves a line numbered in a commit when the commits are reordered, and outdates it after a squash', async () => {
+    const ctx = setup()
+    const { review, store, root } = ctx
+    writeFileSync(join(root, 'week.ts'), 'a\nb\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-m', 'Start the week')
+    const start = git(root, 'rev-parse', 'HEAD').trim()
+    writeFileSync(join(root, 'week.ts'), 'a\nb\nc\n')
+    git(root, 'commit', '-a', '-m', 'Add c')
+    const addC = git(root, 'rev-parse', 'HEAD').trim()
+    writeFileSync(join(root, 'week.ts'), 'a\nb\nc\nd\n')
+    git(root, 'commit', '-a', '-m', 'Add d')
+    const addD = git(root, 'rev-parse', 'HEAD').trim()
+    writeFileSync(join(root, 'other.ts'), 'o\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-m', 'Other')
+    const other = git(root, 'rev-parse', 'HEAD').trim()
+    await store.refresh()
+    await commitThread(ctx, addC, 'week.ts', { side: 'new', line: 3 })
+    expect(review.get().threads[0]!.anchor).toMatchObject({ commit: addC })
+
+    git(root, 'reset', '-q', '--hard', start)
+    git(root, 'cherry-pick', other, addC, addD)
+    const moved = git(root, 'rev-parse', 'HEAD~1').trim()
+    expect(moved).not.toBe(addC)
+    await followLines(root, review)
+    expect(review.get().threads[0]!.anchor).toMatchObject({ commit: moved, line: 3 })
+    expect(review.get().threads[0]!.codeChanged).toBeFalsy()
+
+    git(root, 'reset', '-q', '--soft', start)
+    git(root, 'commit', '-q', '-m', 'All of the week')
+    await followLines(root, review)
+    expect(review.get().threads[0]!.anchor).toMatchObject({ commit: moved, line: 3 })
+    expect(review.get().threads[0]!.codeChanged).toBe(true)
   })
 
   it('follows a deleted line through the parent diff, after a rebase onto a changed parent', async () => {
@@ -530,6 +560,140 @@ describe('ReviewStore.reconcileLineCommits', () => {
   })
 })
 
+describe('the commit reconciler', () => {
+  const sent = async (ctx: Awaited<ReturnType<typeof weekThreadCtx>>) => {
+    const id = ctx.review.get().threads[0]!.id
+    await ctx.app.request(`/api/review/threads/${id}/send`, { method: 'POST' })
+    expect(ctx.review.get().threads[0]!.state).toBe('sent')
+  }
+  async function weekThreadCtx() {
+    const ctx = setup()
+    writeFileSync(join(ctx.root, 'week.ts'), 'a\nb\nc\n')
+    git(ctx.root, 'add', '-A')
+    git(ctx.root, 'commit', '-m', 'Start the week')
+    writeFileSync(join(ctx.root, 'week.ts'), 'a\nb\nc\nd\n')
+    git(ctx.root, 'commit', '-a', '-m', 'End the week')
+    const last = git(ctx.root, 'rev-parse', 'HEAD').trim()
+    await ctx.store.refresh()
+    await commitThread(ctx, last, 'week.ts', { side: 'new', line: 4 })
+    return { ...ctx, last }
+  }
+  const amendTop = (root: string) => {
+    writeFileSync(join(root, 'week.ts'), 'z\na\nb\nc\nd\n')
+    git(root, 'commit', '-a', '--amend', '--no-edit')
+    return git(root, 'rev-parse', 'HEAD').trim()
+  }
+  const realDeps = {
+    listMessages: listCommitMessages,
+    messagesOf: commitMessagesOf,
+    follow: followCommitLine,
+  }
+
+  it('leaves a sent thread alone when the follow fails for a moment, and moves it on the next pass', async () => {
+    const ctx = await weekThreadCtx()
+    await sent(ctx)
+    const amended = amendTop(ctx.root)
+    let fail = true
+    const logs: string[] = []
+    const reconciler = createCommitReconciler(ctx.root, SPEC, ctx.review, (l) => logs.push(l), {
+      ...realDeps,
+      follow: (...args) => {
+        if (fail) return Promise.reject(new Error('fatal: Unable to create index.lock'))
+        return followCommitLine(...args)
+      },
+    })
+    await reconciler.run()
+    await reconciler.run()
+    const thread = ctx.review.get().threads[0]!
+    expect(thread.anchor).toMatchObject({ commit: ctx.last, line: 4 })
+    expect(thread.anchor).not.toHaveProperty('fromCommit')
+    expect(thread.state).toBe('sent')
+    expect(thread.codeChanged).toBeFalsy()
+    expect(logs).toHaveLength(1)
+    fail = false
+    await reconciler.run()
+    expect(ctx.review.get().threads[0]!.anchor).toMatchObject({ commit: amended, line: 5 })
+    expect(ctx.review.get().threads[0]!.state).toBe('sent')
+  })
+
+  it('retries a commit message that failed to read, and marks a missing commit lost', async () => {
+    const ctx = await weekThreadCtx()
+    await sent(ctx)
+    const amended = amendTop(ctx.root)
+    let fail = true
+    const reconciler = createCommitReconciler(ctx.root, SPEC, ctx.review, () => {}, {
+      ...realDeps,
+      messagesOf: async (root, shas) =>
+        fail
+          ? { found: new Map(), missing: [], failed: shas.map((sha) => [sha, new Error('busy')]) }
+          : commitMessagesOf(root, shas),
+    })
+    await reconciler.run()
+    expect(ctx.review.get().threads[0]!.state).toBe('sent')
+    expect(reconciler.cached().lost).toBe(0)
+    fail = false
+    await reconciler.run()
+    expect(ctx.review.get().threads[0]!.anchor).toMatchObject({ commit: amended, line: 5 })
+
+    const gone = await commitMessagesOf(ctx.root, ['f'.repeat(40)])
+    expect(gone.missing).toEqual(['f'.repeat(40)])
+    expect(gone.failed).toEqual([])
+  })
+
+  it('remembers a commit that is gone, and does not read it again', async () => {
+    const ctx = await weekThreadCtx()
+    amendTop(ctx.root)
+    let calls = 0
+    const reconciler = createCommitReconciler(ctx.root, SPEC, ctx.review, () => {}, {
+      ...realDeps,
+      messagesOf: async (_root, shas) => {
+        calls++
+        return { found: new Map(), missing: [...shas], failed: [] }
+      },
+    })
+    await reconciler.run()
+    await reconciler.run()
+    expect(calls).toBe(1)
+    expect(reconciler.cached().lost).toBe(1)
+    const id = ctx.review.get().threads[0]!.id
+    await ctx.app.request(`/api/review/threads/${id}`, { method: 'DELETE' })
+    await reconciler.run()
+    expect(reconciler.cached().lost).toBe(0)
+  })
+
+  it('caches a follow that git cannot do, and asks git once', async () => {
+    const ctx = await weekThreadCtx()
+    amendTop(ctx.root)
+    let calls = 0
+    const logs: string[] = []
+    const reconciler = createCommitReconciler(ctx.root, SPEC, ctx.review, (l) => logs.push(l), {
+      ...realDeps,
+      follow: () => {
+        calls++
+        return Promise.reject(new Error("fatal: bad revision 'abc^'"))
+      },
+    })
+    await reconciler.run()
+    await reconciler.run()
+    expect(calls).toBe(1)
+    expect(logs).toEqual([])
+    expect(ctx.review.get().threads[0]!.codeChanged).toBe(true)
+  })
+
+  it('drops its cached results once no thread is on an old commit', async () => {
+    const ctx = await weekThreadCtx()
+    writeFileSync(join(ctx.root, 'week.ts'), 'a\nb\nc\ne\n')
+    git(ctx.root, 'commit', '-a', '--amend', '--no-edit')
+    const reconciler = createCommitReconciler(ctx.root, SPEC, ctx.review, () => {}, realDeps)
+    await reconciler.run()
+    expect(reconciler.cached()).toMatchObject({ messages: 1, followed: 1 })
+    const id = ctx.review.get().threads[0]!.id
+    await ctx.app.request(`/api/review/threads/${id}`, { method: 'DELETE' })
+    await reconciler.run()
+    expect(reconciler.cached()).toEqual({ messages: 0, lost: 0, followed: 0 })
+  })
+})
+
 describe('lineThroughDiff', () => {
   const diff = ['@@ -0,0 +1,2 @@', '+x', '+y', '@@ -5,2 +7 @@', '-p', '-q', '+r'].join('\n')
   it('shifts a line past inserted and removed lines, and drops a changed one', () => {
@@ -568,6 +732,38 @@ describe('ReviewStore.reconcile with a line numbered in a commit', () => {
     review.reconcileCommitHunks(await listCommitMessages(root, SPEC))
     expect(review.get().threads[0]!.anchor).toMatchObject({ commit: last })
     expect(review.get().threads[0]!.codeChanged).toBeFalsy()
+  })
+
+  it('keeps a line on the uncommitted changes current', async () => {
+    const ctx = setup()
+    writeFileSync(join(ctx.root, 'week.ts'), 'a\n')
+    git(ctx.root, 'add', '-A')
+    git(ctx.root, 'commit', '-m', 'Start the week')
+    writeFileSync(join(ctx.root, 'week.ts'), 'a\nb\n')
+    await ctx.store.refresh()
+    await commitThread(ctx, 'uncommitted', 'week.ts', { side: 'new', line: 2 })
+    expect(ctx.review.get().threads[0]!.anchor).toMatchObject({ commit: 'uncommitted' })
+    ctx.review.reconcileCommitHunks(await listCommitMessages(ctx.root, SPEC))
+    expect(ctx.review.get().threads[0]!.codeChanged).toBeFalsy()
+  })
+
+  it('outdates a line in a commit that left the branch, and addresses it when it was sent', async () => {
+    const ctx = setup()
+    writeFileSync(join(ctx.root, 'week.ts'), 'a\n')
+    git(ctx.root, 'add', '-A')
+    git(ctx.root, 'commit', '-m', 'Start the week')
+    writeFileSync(join(ctx.root, 'week.ts'), 'a\nb\n')
+    git(ctx.root, 'commit', '-a', '-m', 'End the week')
+    const sha = git(ctx.root, 'rev-parse', 'HEAD').trim()
+    await ctx.store.refresh()
+    await commitThread(ctx, sha, 'week.ts', { side: 'new', line: 2 })
+    const listed = await listCommitMessages(ctx.root, SPEC)
+    const id = ctx.review.get().threads[0]!.id
+    await ctx.app.request(`/api/review/threads/${id}/send`, { method: 'POST' })
+    ctx.review.reconcileCommitHunks(listed.filter((c) => c.sha !== sha))
+    expect(ctx.review.get().threads[0]).toMatchObject({ state: 'addressed', codeChanged: true })
+    ctx.review.reconcileCommitHunks(listed)
+    expect(ctx.review.get().threads[0]!.codeChanged).toBe(false)
   })
 })
 
