@@ -17,7 +17,7 @@ unread.
 
 | Key | |
 | --- | --- |
-| `]` / `[` | Next / previous commit |
+| `]` / `[` | Next / previous commit, or the next / previous layer in a commit with layers |
 | `n` | Next unread file, on into the next commit once this one is read |
 | `J` / `K` | Next / previous file in this commit |
 

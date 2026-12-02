@@ -1133,7 +1133,7 @@ export const LAYERS = {
   /** The open's ask, under "When it helps": the agent may decline, out loud. */
   skip: 'the open asked for these, not the reviewer, so whether this change needs layers is your call: when it is one idea a reader follows top to bottom — a small fix, a file or two, a wide diff that is one mechanical move — skip them with `diffo layers --skip "<why, in one line>"` and the reviewer reads it file by file. Most changes read better in layers; when unsure, layer it',
   commits:
-    'a branch with several commits can also be layered commit by commit, for the Commits view: under "commits", one entry per commit you layer, { "sha": "<the full sha the ask lists>", "layers": [...] }, the uncommitted edits as "sha": "uncommitted". Each commit\'s layers follow the same rules, claimed against that commit\'s own diff and its head-side line ranges, never the cumulative one; a layer never holds lines of two commits. Layer the commits when each one has a purpose of its own and the reviewer reads the branch the way it was written; post the steps, the commits, or both. A post that names a commit replaces only that commit\'s layers',
+    'a branch with several commits can also be layered commit by commit, for the Commits view: under "commits", one entry per commit you layer, { "sha": "<the full sha the ask lists>", "layers": [...] }, the uncommitted edits as "sha": "uncommitted". Each commit\'s layers follow the same rules, claimed against that commit\'s own diff and its head-side line ranges, never the cumulative one; a layer never holds lines of two commits. Layer the commits when each one has a purpose of its own and the reviewer reads the branch the way it was written; post the steps, and the commits next to them; a post with only commits does not answer this ask. A post that names a commit replaces only that commit\'s layers',
   /** The payload, in one line. */
   shape:
     '{ "preset": { "id": "<the preset id the ask names>", "picked": true (only when the ask left the pick to you), "why": "<one line, only when picked>" }, "draft": true (only on the quick first pass), "commits": [{ "sha": "<full sha>", "layers": [ …the same layer shape… ] }] (optional), "layers": [{ "title": "…", "summary": "…", "kind": "mechanical" | "background" (optional), "files": ["src/a.ts", { "path": "src/b.ts", "note": "why this file is in this step", "highlight": ["12-18", "40"] }, "src/c.ts:12-40"], "decisions": [{ "text": "…", "detail": "…", "at": "src/a.ts:12-18" | ["src/a.ts:12-18", "test/a.test.ts:40"] }] (optional, at most five) }] } — a bare list of layers is accepted too, as layers following no preset',
@@ -2390,17 +2390,19 @@ export function commitHunkListLines(commits: readonly AskCommit[]): string[] {
   let budget = HUNK_LIST_CAP
   for (const commit of commits) {
     lines.push(`  ${commit.sha}  ${commit.subject}`)
-    for (const file of commit.files) {
-      if (budget-- <= 0) break
+    const shown = commit.files.slice(0, Math.max(0, budget))
+    budget -= shown.length
+    for (const file of shown) {
       const spans =
         file.hunks.length === 0
           ? '(no hunks)'
           : file.hunks.map((h) => formatSpan(hunkHeadSpan(h))).join(' · ')
       lines.push(`    ${file.path}  ${spans}`)
     }
-    if (budget <= 0) {
-      lines.push('  … the list stops here; read the rest with `git show <sha>`')
-      break
+    if (shown.length < commit.files.length) {
+      lines.push(
+        `    … and ${commit.files.length - shown.length} more files; read them with \`git show ${commit.sha}\``,
+      )
     }
   }
   return lines
