@@ -1583,6 +1583,7 @@ export function parseAnchor(value: unknown): Anchor | null {
       (anchor.commit === UNCOMMITTED || /^[0-9a-f]{40}$/.test(anchor.commit))
         ? anchor.commit
         : undefined
+    if (anchor.commit !== undefined && commit === undefined) return null
     const fromCommit =
       typeof anchor.fromCommit === 'string' &&
       (anchor.fromCommit === UNCOMMITTED || /^[0-9a-f]{40}$/.test(anchor.fromCommit))
