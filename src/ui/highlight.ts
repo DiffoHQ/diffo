@@ -1,4 +1,4 @@
-import type { HighlighterCore, ThemedToken } from 'shiki/core'
+import type { GrammarState, HighlighterCore, ThemedToken } from 'shiki/core'
 import { patchRuns, targetFromPatchName } from './patch.js'
 
 const LANG_BY_EXT: Record<string, string> = {
@@ -174,6 +174,66 @@ function tokenize(
     // a string or a keyword without parsing anything itself.
     includeExplanation: 'scopeName',
   })
+}
+
+/** Lines tokenized between two breaths of the page: about 40 ms of work. */
+const SLICE_LINES = 500
+/** How long the coloured lines may lag behind the tokenizer before they are shown:
+ * each showing redraws the whole file, which in a long one costs a few hundred ms. */
+const SHOW_EVERY_MS = 1000
+
+/**
+ * `tokenizeLines` for a whole file, however long: the file is tokenized a slice
+ * at a time, each slice picking up the grammar state the last one ended in (so a
+ * comment or string that crosses a slice's edge stays one), and the page gets
+ * its thread back between slices. `onTokens` receives the lines coloured so far —
+ * the first slice at once, then every so often, and the whole file last — so the
+ * top of a long file is coloured long before its end. Stops when `signal` aborts.
+ */
+export async function tokenizeInSlices(
+  lines: string[],
+  path: string,
+  dark: boolean,
+  onTokens: (tokens: LineTokens[]) => void,
+  signal: AbortSignal,
+  sliceLines = SLICE_LINES,
+): Promise<void> {
+  const lang = langForPath(path)
+  if (!lang || lines.length === 0) return
+  // A patch is tokenized twice over (as diff and as the code inside it): it
+  // keeps the one-shot path.
+  if (lang === 'diff' || lines.length <= sliceLines) {
+    const tokens = await tokenizeLines(lines, path, dark)
+    if (tokens && !signal.aborted) onTokens(tokens)
+    return
+  }
+  try {
+    const highlighter = await getHighlighter()
+    await loadLang(highlighter, lang)
+    if (!highlighter.getLoadedLanguages().includes(lang)) return
+    let done: LineTokens[] = []
+    let state: GrammarState | undefined
+    let shownAt = 0
+    for (let at = 0; at < lines.length; at += sliceLines) {
+      if (signal.aborted) return
+      const slice = highlighter.codeToTokensBase(lines.slice(at, at + sliceLines).join('\n'), {
+        lang: lang as never,
+        theme: dark ? 'github-dark' : 'github-light',
+        includeExplanation: 'scopeName',
+        ...(state ? { grammarState: state } : {}),
+      })
+      state = highlighter.getLastGrammarState(slice)
+      done = done.concat(slice)
+      const last = at + sliceLines >= lines.length
+      if (last || at === 0 || performance.now() - shownAt >= SHOW_EVERY_MS) {
+        onTokens(done)
+        shownAt = performance.now()
+      }
+      if (!last) await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  } catch {
+    // Uncoloured is a fine way to read a file.
+  }
 }
 
 /** A language for code inside a patch: a patch of a patch reads as plain diff. */

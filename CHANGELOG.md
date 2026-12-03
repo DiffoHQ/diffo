@@ -7,7 +7,12 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **The file explorer's code reads like the diff's.** It takes the diff's type
+  and line numbers, and long files are coloured too: up to 50,000 lines,
+  a slice at a time so the page never stalls, where anything past 5,000 lines
+  used to show uncoloured.
 
 ## [0.36.0] — 2026-11-28
 
