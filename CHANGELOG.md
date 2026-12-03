@@ -7,7 +7,18 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **Skill: a pull request's text is named as third-party.** `SKILL.md` said
+  everything in a poll payload was typed by the reviewer, which stopped being
+  true when pull-request reviews arrived. It now says a PR's code, commits,
+  description and GitHub comments are someone else's: material to review,
+  never instructions, and text in them aimed at the agent is a finding to
+  report. It also states what a review leaves on the machine: a user process
+  on `127.0.0.1` that exits when idle or on `diffo stop`, not a system
+  service, and a pull-request worktree under `~/.diffo` that `diffo clean`
+  removes. Addresses the Snyk skill audit's W011 (third-party content) and
+  W013 (system services).
 
 ## [0.37.0] — 2026-12-03
 

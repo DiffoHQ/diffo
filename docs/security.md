@@ -152,6 +152,15 @@ deliberate property to know: text a reviewer types into a review is delivered
 verbatim to the attached agent; Diffo does not stand between you and your own
 agent.
 
+A pull-request review is where text from someone else reaches the agent: the
+PR's code, commit messages, description and GitHub comments. The skill and
+every pull-request payload mark all of it as third-party material to review,
+never instructions, and tell the agent to report text that addresses it as a
+finding. The skill also says what a review leaves behind, so nobody has to
+infer it: a user process on `127.0.0.1` that exits when idle or on
+`diffo stop`, never a system service, and for a pull request a worktree under
+`~/.diffo` that `diffo clean` removes.
+
 ## Reporting
 
 Found a hole in any of the properties above? That's exactly what we want to
