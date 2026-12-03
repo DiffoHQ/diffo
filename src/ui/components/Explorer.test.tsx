@@ -11,6 +11,7 @@ import type { ReviewActions } from './Threads.js'
 
 vi.mock('../highlight.js', () => ({
   tokenizeLines: async () => null,
+  tokenizeInSlices: async () => {},
   langForPath: () => null,
   patchLineKind: () => null,
   symbolRuns: (t: { content: string }) => [{ content: t.content, sym: true }],

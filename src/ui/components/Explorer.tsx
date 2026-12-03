@@ -25,7 +25,7 @@ import {
   tabKey,
 } from '../explorer.js'
 import { languageName } from '../fileIcons.js'
-import { type LineTokens, symbolRuns, tokenizeLines } from '../highlight.js'
+import { type LineTokens, symbolRuns, tokenizeInSlices } from '../highlight.js'
 import { useDarkMode } from '../hooks.js'
 import { isTypingTarget } from '../keyboard.js'
 import { inDiff, splitPath, useRepoFile, useRepoFiles } from '../symbols.js'
@@ -46,11 +46,11 @@ export interface ExplorerComments {
   queuedOn?: ReadonlyMap<string, number>
 }
 
-/** Past this many lines a file is shown plain: highlighting it would cost more
- * than a glance at it is worth. */
-const HIGHLIGHT_LINES = 5000
+/** Past this many lines a file is shown plain. Below it the file is coloured a
+ * slice at a time, so even a long one never holds the page. */
+const HIGHLIGHT_LINES = 50_000
 /** …or past this many characters in all, or in one line. */
-const HIGHLIGHT_CHARS = 400_000
+const HIGHLIGHT_CHARS = 4_000_000
 const HIGHLIGHT_LINE_CHARS = 2_000
 /** Rows Go to file lists. */
 const GOTO_LIMIT = 60
@@ -764,13 +764,15 @@ function FileView({
       chars += l.length
       if (l.length > HIGHLIGHT_LINE_CHARS || chars > HIGHLIGHT_CHARS) return
     }
-    let live = true
-    void tokenizeLines(lines, path, dark).then((t) => {
-      if (live) setTokens({ key: tokenKey, lines: t })
-    })
-    return () => {
-      live = false
-    }
+    const stop = new AbortController()
+    void tokenizeInSlices(
+      lines,
+      path,
+      dark,
+      (t) => setTokens({ key: tokenKey, lines: t }),
+      stop.signal,
+    )
+    return () => stop.abort()
   }, [lines, path, dark, tokenKey])
   const lineTokens = tokens?.key === tokenKey ? tokens.lines : null
 
