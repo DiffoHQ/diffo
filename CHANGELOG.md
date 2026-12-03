@@ -7,7 +7,26 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Layers inside a commit.** On a branch with several commits, the agent can
+  layer each commit on its own, for the Commits view: the layers post takes a
+  `commits` list of `{ sha, layers }`, each commit's layers claimed against its
+  own diff. A commit with layers reads one layer at a time under its message,
+  its layers listed under its row with the same files, lines and marks as a
+  step; lines no layer of it claims gather in a trailing *Not in any layer*
+  step. A post that names a commit replaces only that commit's layers, and a
+  rebase or an amend that keeps the message carries them to the new commit.
+- **Comments stay in their commit.** In the Commits view, a comment on a line
+  shows only in the commit that changed that line, and a comment made while
+  reading a commit stays in that commit. Before, a comment showed in every
+  commit that touched its file. After a rebase or an amend, a comment on a
+  commit's line follows the commit, the way a pull request's comments follow
+  its diff: its line is moved through `git diff` from the old commit to the
+  new one. When its lines themselves changed, it stays outdated on its file,
+  in the new commit only; if the new commit no longer changes that file, it
+  reads on the Files tab. The commit is found by its message, or by its subject alone when
+  only the body changed and no other commit has that subject.
 
 ## [0.37.0] — 2026-12-03
 

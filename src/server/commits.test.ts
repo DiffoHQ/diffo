@@ -159,7 +159,7 @@ describe('a comment made on a commit', () => {
     expect(without.codeContext).toBeNull()
   })
 
-  it('renumbers the line into the full diff when a later commit grew the file above it', async () => {
+  it('renumbers the line into the full diff when a later commit grew the file above it, and keeps the commit', async () => {
     const repo = tempRepo()
     const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`)
     write(repo, 'a.ts', `${lines.join('\n')}\n`)
@@ -192,7 +192,12 @@ describe('a comment made on a commit', () => {
       }),
     })
     const thread = (await res.json()) as ReviewThread
-    expect(thread.anchor).toMatchObject({ kind: 'hunk', hunkId: hunk.id, line: 17 })
+    expect(thread.anchor).toMatchObject({
+      kind: 'hunk',
+      hunkId: hunk.id,
+      line: 17,
+      fromCommit: commits[0]!.sha,
+    })
     expect(thread.anchor).not.toHaveProperty('commit')
     expect(thread.codeContext).toContain('+LINE 15')
   })

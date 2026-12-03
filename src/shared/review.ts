@@ -21,6 +21,7 @@ export type Anchor =
        * in the full diff: `line` is numbered as that commit's diff numbers it,
        * so outside that commit the thread sits on its file, never on a line. */
       commit?: string
+      fromCommit?: string
     }
   | { kind: 'file'; path: string }
   /** A line of the repository *outside* the change — read in the file explorer,
@@ -700,6 +701,17 @@ export interface Layers {
   draft?: true
 }
 
+/**
+ * One commit's own layers, read in the Commits view: the steps of that commit
+ * alone, claimed against its own diff (`sha^..sha`), never the cumulative one.
+ */
+export interface CommitLayers extends Layers {
+  /** The commit's message when the layers were posted: what carries them to
+   * the commit's new sha after a rebase or an amend that keeps the words.
+   * Absent on the uncommitted edits, which have no message. */
+  message?: AnchoredCommit
+}
+
 /** Where shared layers came from: the pull-request comment that carries them. */
 export interface SharedLayersFrom {
   /** The GitHub login that posted the guide. */
@@ -770,6 +782,7 @@ export interface ReviewState {
    * layer the UI computes and never stores.
    */
   layers?: Layers
+  commitLayers?: Record<string, CommitLayers>
   /**
    * The agent flagged at open that this read benefits from layers, without
    * writing them — generating them is heavy and happens on the reviewer's
@@ -916,6 +929,7 @@ export function threadsInChangeset(
   files: readonly FileChange[],
   threads: readonly ReviewThread[],
   layers?: Layers,
+  commitLayers?: Record<string, CommitLayers>,
 ): { active: ReviewThread[]; past: ReviewThread[] } {
   const hunkIds = new Set(files.flatMap((f) => f.hunks.map((h) => h.id)))
   // A thread anchors to the path as it was when it was opened, so a renamed file
@@ -923,7 +937,7 @@ export function threadsInChangeset(
   const paths = new Set(files.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path])))
   // A layer thread lives exactly as long as its layer is in the outline; a
   // re-post that drops the title retires the thread with it.
-  const layerIds = new Set((layers?.items ?? []).map((l) => l.id))
+  const layerIds = new Set(allLayerIds(layers, commitLayers))
   const lives = (thread: ReviewThread): boolean => {
     const anchor = thread.anchor
     if (anchor.kind === 'changeset') return files.length > 0
@@ -941,6 +955,16 @@ export function threadsInChangeset(
   const past: ReviewThread[] = []
   for (const thread of threads) (lives(thread) ? active : past).push(thread)
   return { active, past }
+}
+
+export function allLayerIds(
+  layers?: Layers,
+  commitLayers?: Record<string, CommitLayers>,
+): string[] {
+  return [
+    ...(layers?.items ?? []),
+    ...Object.values(commitLayers ?? {}).flatMap((c) => c.items),
+  ].map((l) => l.id)
 }
 
 export const shortSha = (sha: string): string => sha.slice(0, 7)
