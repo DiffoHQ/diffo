@@ -7,6 +7,39 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+### Changed
+
+- **Left to choose, the agent picks the preset by size.** It used to pick by
+  feel, and often chose Concept for a change far too big to read whole. Now a
+  change of up to about 500 changed lines is layered by Concept and a bigger
+  one by Importance; tests, docs, styling and generated files are not
+  counted.
+- **Importance reads the whole change so you do not have to.** You read only
+  the lines that decide how the system behaves: data, who may do what,
+  contracts and defaults, effects that cannot be undone, and what stopped
+  happening (a check that no longer runs, an error that no longer surfaces).
+  Everything else waits in background.
+- **A layer's title says what is now true.** Titles were topics (*Export
+  permissions*) or, by Importance, questions (*Is every retry still
+  bounded?*), which tell you nothing until you read the code. A title is now
+  one sentence, *Webhook deliveries to a failing endpoint now retry forever*,
+  so reading the titles alone tells you what the change does. Summaries are
+  two sentences: before and now, then what follows.
+- **Importance is one rule per layer.** It kept to five layers, which lumped
+  unrelated rules under one title. It is one rule per layer now, up to seven
+  of them and about 150 lines in all, ordered by what would cost the most if
+  it were wrong; a lighter rule rides as a decision line in the layer it sits
+  closest to.
+- **Concept sets tests and docs aside, and sizes its layers.** Tests, docs,
+  styling, generated files and lockfiles are background under every preset. A
+  Concept layer is one feature, refactor or fix, with the rules inside it as
+  its decisions: three to eight layers for most changes, each about what
+  reads in one sitting. A behaviour change nobody asked for is a layer of its
+  own instead of riding inside the refactor that carried it.
+- **The agent may fix the split after its draft.** The quick first pass used
+  to fix the layers and the full pass kept its titles. The full pass now keeps
+  a title only where the layer still stands.
+
 ### Fixed
 
 - **The file explorer's code reads like the diff's.** It takes the diff's type

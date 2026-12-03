@@ -117,7 +117,7 @@ describe('LayersPresets', () => {
       'Data and storagedefault',
     ])
     expect(cards()[1]?.querySelector('.lp-row-sub')?.textContent).toBe(
-      'one idea per layer, in the order the change was built',
+      'one idea per layer, each building on the ones before',
     )
     expect(cards()[2]?.className).toContain('lp-row-off')
     // A card is one button: nothing on it but its name, its line and its badge.
@@ -136,7 +136,7 @@ describe('LayersPresets', () => {
     expect(title()).toBe('Importance')
     expect(tags()).toEqual(['Built in'])
     expect(document.querySelector('.lp-dsub')?.textContent).toBe(
-      'The lines that matter most; the rest in background.',
+      'The lines that decide how the system behaves; the rest in background.',
     )
     // It reads as text, not a form: when to use it, and what the agent is
     // told, which opens on its first lines.
@@ -192,12 +192,12 @@ describe('LayersPresets', () => {
     // The name and the line are in the head: the card holds the other two.
     const ro = [...document.querySelectorAll('.lp-fro')].map((e) => e.textContent)
     expect(ro).toHaveLength(2)
-    expect(ro[1]).toContain('Layer only the lines that matter most')
+    expect(ro[1]).toContain('A changed line is key when it sets or changes a rule of the system')
     expect(document.querySelector('.lp-detail input')).toBeNull()
     choose('Make a copy to edit')
     expect(title()).toBe('New preset')
     expect(field('Name').value).toBe('Importance (mine)')
-    expect(field('Instructions').value).toContain('Layer only the lines that matter most')
+    expect(field('Instructions').value).toContain('A changed line is key when it sets or changes')
     pick('Save')
     await waitFor(() => expect(saves).toHaveLength(1))
     const saved = saves[0]!

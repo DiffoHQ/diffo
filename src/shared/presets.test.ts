@@ -12,12 +12,14 @@ import {
   PRESET_BLURB_MAX,
   PRESET_INSTRUCTIONS_MAX,
   PRESET_NAME_MAX,
+  PRESET_WHEN_MAX,
   parseLayersNote,
   parsePresetDraft,
   parsePresetPatch,
   parsePresetSettings,
   parsePresetUse,
   presetDefault,
+  READ_WHOLE_MAX,
 } from './presets.js'
 
 const mine = {
@@ -143,14 +145,28 @@ describe('the presets in play', () => {
     expect(presetDefault(DEFAULT_PRESET_SETTINGS)).toBe(AGENT_PICKS)
   })
 
-  it('every built-in says what its layers show and when to use it; the fallback is Concept', () => {
+  it('an agent left to choose goes by size: Concept up to the line, Importance past it', () => {
+    const [concept, importance] = BUILT_IN_PRESETS
+    expect(READ_WHOLE_MAX).toBe(500)
+    expect(concept!.whenToUse).toContain(`up to about ${READ_WHOLE_MAX} changed lines`)
+    expect(importance!.whenToUse).toContain(`more than about ${READ_WHOLE_MAX} changed lines`)
+    // Both count the same lines, or the two rules would overlap or leave a gap.
+    for (const p of [concept!, importance!]) {
+      expect(p.whenToUse).toContain('not counting tests, docs, styling and generated files')
+    }
+  })
+
+  it('every built-in says what its layers show and when to use it; the fallback is Importance', () => {
     for (const p of BUILT_IN_PRESETS) {
       expect(p.blurb.length).toBeGreaterThan(10)
       expect(p.blurb.length).toBeLessThanOrEqual(PRESET_BLURB_MAX)
       expect(p.whenToUse.length).toBeGreaterThan(20)
       expect(p.instructions.length).toBeGreaterThan(50)
+      // A built-in is copied to make one's own, so it has to fit what a copy may hold.
+      expect(p.instructions.length).toBeLessThanOrEqual(PRESET_INSTRUCTIONS_MAX)
+      expect(p.whenToUse.length).toBeLessThanOrEqual(PRESET_WHEN_MAX)
     }
-    expect(fallbackPreset().id).toBe('concept')
+    expect(fallbackPreset().id).toBe('importance')
   })
 })
 

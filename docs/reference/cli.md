@@ -251,15 +251,15 @@ toward the reviewer's outstanding feedback and isn't flushed by Finish review.
 
 ```bash
 diffo layers --suggest "the parser change explains the rest"   # at open: this read benefits from layers
-diffo layers --json '{"preset":{"id":"concept"},"layers":[{"title":"Parser contract","files":["src/parse.ts"]}]}'
+diffo layers --json '{"preset":{"id":"importance"},"layers":[{"title":"Bad input now parses to null instead of throwing","files":[{"path":"src/parse.ts","highlight":["41-46"]}]},{"title":"Call sites and tests","kind":"background","files":["src/parse.ts","src/cli.ts","src/parse.test.ts"]}]}'
 cat layers.json | diffo layers --stdin
 ```
 
-Splits the changeset into **layers**: ordered steps, each with a title, a
-short summary of what the step is about (a diagram when it helps), and the
-files that belong to it. The reviewer reads one layer at a time; files no layer lists gather in a trailing
+Splits the changeset into **layers**: each with a title that states what it
+now makes true, a two-sentence summary (a diagram when it helps), and the
+lines that belong to it. The reviewer reads one layer at a time; files no layer lists gather in a trailing
 *Since your review* layer until the agent re-posts. [Layers](/agents#layers)
-has the doctrine: when to suggest, how to order, what a summary may say.
+has the doctrine: when to suggest, how to title and order, what a summary may say.
 
 Exactly one of:
 
@@ -282,8 +282,9 @@ head-side lines the step is about within the file (`"40"`, `"12-18"`, or a list
 of up to thirty), lit in the pane with the rest dimmed. A highlighted entry holds
 only the hunks its highlight touches; a highlight that touches none is
 ignored. `kind` is `"mechanical"` (the layer changes no behaviour, and its
-files render folded) or `"background"` (how the change is done, not for
-review: listed whole, it holds what the review layers left of its files, and
+files render folded) or `"background"` (what the reviewer skips: tests, docs,
+styling, generated files and whatever else the preset sends there; listed
+whole, it holds what the review layers left of its files, and
 the reviewer sees it folded under one row at the foot of the tab). A bare path is the
 whole file; `path:from-to` (head-side lines) is the hunks that range touches,
 for a file whose hunks belong to different steps — list it with its own range

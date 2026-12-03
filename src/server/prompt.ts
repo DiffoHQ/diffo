@@ -879,36 +879,51 @@ export const GUIDE_CLASSDEFS = [
  * can teach a different bar for what a layer is or when to offer one.
  *
  * Layers come from the agent only. Every other tool infers a walkthrough by
- * reading the diff back; the session that wrote the code still remembers the
- * order it would explain it in, and that is the whole edge — so the doctrine is
- * about that order, and about not spending the reviewer's attention on a plan
- * a flat file list already gives them.
+ * reading the diff back; the session that wrote the code still remembers what
+ * it changed and why, and that is the whole edge — so the doctrine is about
+ * saying that in the fewest words, and about not spending the reviewer's
+ * attention on what they can safely skip.
+ *
+ * What a layer holds and in what order is the preset's (shared/presets.ts).
+ * How one is titled and summarized is here, the same under every preset: the
+ * reviewer reads the titles before anything else, and often nothing else.
  */
 export const LAYERS = {
   /** What one is. */
-  what: 'one step of the change — a coherent unit you would explain in one breath — with the files that belong to it and a short summary',
-  /** What the summary is for — a goal, not a template: the model writes it
-   * however this step reads best. The files sit right under it, so retelling
-   * them spends the reviewer's attention twice. */
+  what: 'one rule or idea of the change — a unit you would explain in one breath — with the lines that belong to it, a title that states it and a short summary',
+  /** The title is the finding. A reviewer reads every title and may read
+   * nothing else, so a title that names a topic or asks a question hands
+   * them nothing: in the tested splits, readers shown only question titles
+   * could answer none of the questions about the change, and readers shown
+   * sentences answered about half. The cost is that a sentence can be
+   * wrong, and a title is what people remember — hence the last clause. */
+  title:
+    'the reviewer reads every title and may read nothing else, so the title is the finding: one full sentence stating what is now true, in the present tense, leading with who or what it is about ("Refunds over $500 need a second approver", "Order exports now include customer phone numbers", "A failed card retry is no longer reported"). Not a topic ("Refund approvals"), not a question ("Who approves refunds?"), not what was done to the code ("Refactor checkout middleware"), not a place ("refunds.ts"), and never opening with "Update", "Refactor", "Add" or "This change". Plain words a teammate who has not seen the code understands, named the way the product names things; about nine words, twelve at most. When behaviour changed, the title states the new behaviour and the old one goes in the summary. Only what the lines show: a title that overstates is worse than a vague one, because the reviewer remembers the title and not the code. A background or mechanical layer is titled plainly by what it holds ("Tests", "Call sites and imports")',
+  /** What the summary is for. Short by rule, not by hope: the files sit right
+   * under it, so retelling them spends the reviewer's attention twice, and
+   * what a reviewer needs before the lines is what changed and what follows. */
   summary:
-    "say what this layer is about and give the reviewer enough context to review it — the part the files below cannot show on their own. Write it however fits the step, keep it short, and don't retell the diff",
+    'two sentences of prose, about forty words. First what was true before and what is true now, concretely: the values, the roles, the status codes. Then what follows from it — who or what is affected, what can no longer be undone — with the reason in a clause when the change gives one. It is the part the lines below cannot show on their own: no retelling of the code, no file names. When a behaviour change is one nobody asked for, say exactly that, as a fact',
   /** Diagrams when they help: a picture of the step usually beats a paragraph. */
   diagram:
     "the guide's call, made per step: a step a picture makes clearer gets an excellent ```artifact (size s or m: it sits above the step's files) designed for it; a step its files already explain gets none. Mark new and changed code as the guide does",
-  /** How to order them. */
+  /** How to order them: the preset's call, said once here so the surfaces
+   * that carry no preset (the skill, `help layers`) do not teach another. */
   order:
-    'the order you would explain it, not the order you wrote it — the file that explains the rest first, mechanical consequences last; for a feature, follow the request from entry point to effect; for a refactor, contract first, then consumers',
+    'the preset the ask names sets the order: by Importance, what would cost the most if it were wrong comes first; by Concept, each layer needs only the ones before it. With no preset, the order you would explain the change in. Mechanical and background layers always go last',
   /** When to raise the flag at open — and that not raising it is the common case. */
   suggest:
     'suggest layers when the change has an order worth explaining; a wide diff with one idea does not need them',
   /** The two tags, and the bar for each. */
   mechanical:
-    'tag a layer "kind": "mechanical" only when it changes no behaviour — a rename, call sites following a signature; if unsure, don\'t tag',
-  /** Background: how it is done, for the reviewer who is not reading how.
-   * Listed whole, because the claim rule hands it what the review layers
-   * left — the agent never computes the complement of a highlight. */
+    'tag a layer "kind": "mechanical" only when it changes no behaviour — a rename, moved code, import lines, call sites following a signature. A moved file that was also edited is not mechanical: its edited lines go to the layer for what they change, because a move is where a dropped check hides; if unsure, don\'t tag',
+  /** Background: what the reviewer skips. One rule for what always goes
+   * there, so the same test file is not a review layer in one post and
+   * background in the next. Listed whole, because the claim rule hands it
+   * what the review layers left — the agent never computes the complement
+   * of a highlight. */
   background:
-    'tag a layer "kind": "background" when it is how the change is done and nothing in it is the reviewer\'s to decide — implementation the review layers already describe, tests, build wiring. List its files whole: the lines a review layer highlights are that layer\'s, and a background layer gets what is left of each file, so never work out the lines a review layer did not take. Background layers go last; the reviewer sees them in their own section, under the ones for review, and opens one only to check something',
+    'tag a layer "kind": "background" when the reviewer skips it. Tests, docs, styling, generated files, lockfiles and build wiring always go there, and so does whatever else the preset sends there. List its files whole: the lines another layer highlights are that layer\'s, and a background layer gets what is left of each file, so never work out the lines another layer did not take. Background layers go last; the reviewer sees them in their own section, under the ones for review, and opens one only to check something. One thing in a test is worth a line: an expectation that was removed or loosened is named as a decision, with its "at", in the layer whose rule it pinned',
   /** Summaries orient reading, never pre-review: the guide's line, verbatim. */
   stance: GUIDE.stance,
   /** A post is the whole list. */
@@ -926,20 +941,22 @@ export const LAYERS = {
    * must be something they could act on, never a retelling of the change. */
   decisions:
     'a layer may carry up to five "decisions", each one short line (under eight words) with a one-sentence "detail" and an "at" — where it lives: "path", "path:line" or "path:from-to", or a list of up to three such places when the decision spans hunks (the rule and the test that pins it). A decision is where you chose between real alternatives a reviewer might weigh differently (a cache, a data shape, a fallback), where the code now does something the diff does not make obvious (a 400 where there was an empty list, a sort every caller sees), or where something in the repo or the environment shaped the change (no clock on the model, tests you could not run). Only what a reviewer could want done differently or would be surprised by later; nothing about naming or style; no verdicts. Write each line the way you would answer "what did you decide here?" to a teammate who has not seen the code: a concrete statement in plain words ("Unknown ?due= values return 400, not an empty list", "Todos store a date, never a time"), understood in a second by someone who has not read the diff — no project nicknames, no clever phrasing, no mechanism named instead of its effect. Most layers have none — a plumbing step has nothing to decide, so leave the list out',
-  /** What a file entry is, and when to split one. A file is whole unless its
-   * hunks really read as different steps; then every step names its part, so
-   * "whole" never has to mean "the rest". */
+  /** What a file entry is, and when to split one. Split by reason, not by
+   * habit: a shared file listed whole in the first layer that touches it
+   * was the commonest way a split went wrong. */
   files:
-    'a file is its path, the whole file, every hunk. When a file\'s hunks belong to different steps, give each step the part it owns as "path:from-to" — head-side lines, the ranges the ask lists per hunk — in every step that has a part of it, never whole in one step and by range in another. Most files stay whole; split only where the hunks really are different steps. Every changed line of the changeset belongs to exactly one layer: the post reports any it leaves out, and you re-post with them placed',
+    'a file entry is its path. Listed bare it claims every changed line of the file, which is right only when all of them belong to this layer. When a file holds lines of more than one layer, each layer names its part: with a "highlight" on the file object, or as "path:from-to" — head-side lines, the ranges the ask lists per hunk — in every layer that has a part of it, never bare in one review layer and by range in another. Split wherever a file changes for two reasons; a file many features share (styles, a registry, shared types) usually does. Every changed line of the changeset belongs to exactly one layer: the post reports any it leaves out, and you re-post with them placed',
   /** Highlights by default: they say which lines carry the step, and they
    * decide which changed lines the step owns, so a hunk two steps share
    * points somewhere different in each. */
   highlight:
-    'highlight by default — on each file object, "highlight" the head-side lines this step is about: "40", "12-18", or a list of up to thirty. The reviewer sees them lit, the rest dimmed, and can fold the rest away. A highlight claims the changed lines it lights for this step, and a hunk it lights nothing in is another step\'s; a file or hunk listed without a highlight claims all of its changed lines. Each changed line belongs to exactly one layer: a hunk two steps share is listed in both, each highlighting its own lines, and the post is refused when two layers claim the same line. A deleted line goes with the head line right after it. Leave "highlight" out only when every changed line of the file is this step\'s — a new file read top to bottom, a mechanical step',
+    'highlight by default — on each file object, "highlight" the head-side lines this step is about: "40", "12-18", or a list of up to thirty. The reviewer sees them lit, the rest dimmed, and can fold the rest away. A highlight claims the changed lines it lights for this step, and a hunk it lights nothing in is another step\'s; a file or hunk listed without a highlight claims all of its changed lines. Each changed line belongs to exactly one layer: a hunk two steps share is listed in both, each highlighting its own lines, and the post is refused when two layers claim the same line. A deleted line goes with the head line right after it: to claim a deletion, highlight that line. Check the numbers against the file as it stands after the change — a highlight that covers no changed line is ignored, and the whole file is claimed in its place. Leave "highlight" out only when every changed line of the file is this step\'s — a new file read top to bottom, a mechanical step',
   /** Two passes, so the reviewer never waits on the heavy part: the split
-   * is quick to write, the summaries, pictures and highlights are not. */
+   * is quick to write, the summaries, pictures and highlights are not. The
+   * quick pass is a first guess at the split, not a commitment to it: the
+   * full pass is where the diff gets read closely, so it may regroup. */
   draft:
-    'post twice, so the reviewer starts reading at once. First a draft, fast: the titles in order, each file in its layer (a range only where a file splits across steps), a one-line summary each, and nothing else — no pictures, decisions or highlights — with "draft": true at the top level. Then write the full layers and re-post the whole list without "draft", keeping the draft\'s titles so the reviewer keeps their place. A change small enough to layer in one go may skip the draft',
+    'post twice, so the reviewer starts reading at once. First a draft, fast: the titles in order, each file in its layer (a range only where a file splits across steps), a one-line summary each, and nothing else — no pictures, decisions or highlights — with "draft": true at the top level. Then write the full layers and re-post the whole list without "draft". Keep a draft title where its layer still stands, so the reviewer keeps their place; where writing it out shows the split was wrong — two rules in one layer, a rule the draft missed, lines in the wrong layer — fix the split in the full post rather than keep the draft\'s. A change small enough to layer in one go may skip the draft',
   /** The open's ask, under "When it helps": the agent may decline, out loud. */
   skip: 'the open asked for these, not the reviewer, so whether this change needs layers is your call: when it is one idea a reader follows top to bottom — a small fix, a file or two, a wide diff that is one mechanical move — skip them with `diffo layers --skip "<why, in one line>"` and the reviewer reads it file by file. Most changes read better in layers; when unsure, layer it',
   /** The payload, in one line. */
@@ -1037,11 +1054,7 @@ export const PR_DOCTRINE: Doctrine = {
     stance: GUIDE.stance,
     update: GUIDE.update,
   },
-  layers: {
-    ...LAYERS,
-    order:
-      'the order you would explain it in after reading the description and the commits — the file that explains the rest first, mechanical consequences last; for a feature, follow the request from entry point to effect; for a refactor, contract first, then consumers',
-  },
+  layers: LAYERS,
   fix: '- `issue` threads want a fix you cannot push: work it out in the worktree, verify it the cheapest honest way, restore the worktree (`git checkout -- .`), and reply with a ```suggestion block plus what you checked. Never commit or push to the pull request.',
   prComment: PR_COMMENT_DOCTRINE,
 }
@@ -1127,7 +1140,7 @@ export function layersNudge(
     `if this changeset reads better in order — ${D.layers.suggest} — flag it: ` +
     `\`${CLI_COMMANDS.layersSuggest}\`.${fit} Offer it in your handoff too ("say layers and I'll ` +
     `split it into layers"). Post the layers only when asked: \`${CLI_COMMANDS.layers}\` — each layer ` +
-    `${D.layers.what}; ${D.layers.summary}; ${D.layers.diagram}; ${D.layers.order}. ${D.layers.stance}. ` +
+    `${D.layers.what}; ${D.layers.title}; ${D.layers.summary}; ${D.layers.diagram}; ${D.layers.order}. ${D.layers.stance}. ` +
     `\`diffo help layers\` has the shape.`
   )
 }
@@ -1892,12 +1905,16 @@ export function buildLayersRequestPrompt(
     ...(ctx.changeset ? [specLine(ctx.changeset), ''] : []),
     ...(refresh
       ? [
-          `The layers they have: ${titles}. Keep a title that still fits its step, rename or drop the ones that don't — ${D.layers.replace}.`,
+          `The layers they have: ${titles}. Keep a title that still states its layer, rename or drop the ones that don't — ${D.layers.replace}.`,
           '',
         ]
       : []),
     ...presetLines(ask, settings),
-    `Each layer is ${D.layers.what}. Summary: ${D.layers.summary}. Diagram: ${D.layers.diagram}:`,
+    `Each layer is ${D.layers.what}.`,
+    '',
+    `Title: ${D.layers.title}.`,
+    '',
+    `Summary: ${D.layers.summary}. Diagram: ${D.layers.diagram}:`,
     '',
     ...GUIDE_CLASSDEFS.map((line) => `    ${line}`),
     '',

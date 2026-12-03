@@ -41,6 +41,7 @@ import {
   POLL_FIRST,
   POLL_STANCE,
   PR_COMMENT_DOCTRINE,
+  PR_DOCTRINE,
   REVIEWER_AGENT_DOCTRINE,
   REVIEWER_BRIEF,
   REVIEWER_HANDS_OFF,
@@ -1087,6 +1088,7 @@ describe('the layers payload (reviewer pressed Outline)', () => {
     expect(prompt).toContain('reads "Layering…"')
     expect(prompt).not.toContain('refresh')
     // An agent with no skill still gets every rule the CLI help carries.
+    expect(prompt).toContain(LAYERS.title)
     expect(prompt).toContain(LAYERS.summary)
     expect(prompt).toContain(LAYERS.diagram)
     for (const line of GUIDE_CLASSDEFS) expect(prompt).toContain(line)
@@ -1311,6 +1313,46 @@ describe('layers doctrine', () => {
   it('the mechanical rule names the bar and the default when unsure', () => {
     expect(LAYERS.mechanical).toMatch(/no behaviour/)
     expect(LAYERS.mechanical).toMatch(/if unsure, don't tag/)
+    // A move is where a dropped check hides: an edited move is never mechanical.
+    expect(LAYERS.mechanical).toMatch(/moved file that was also edited is not mechanical/)
+  })
+
+  it('a title states what is now true; a topic, a question or a place is not a title', () => {
+    expect(LAYERS.title).toMatch(/one full sentence stating what is now true/)
+    for (const not of ['Not a topic', 'not a question', 'not a place']) {
+      expect(LAYERS.title).toContain(not)
+    }
+    // A sentence can be wrong where a topic cannot, so the rule says where it stops.
+    expect(LAYERS.title).toMatch(/Only what the lines show/)
+    // Every surface that teaches a layer teaches its title.
+    expect(layersNudge({})!).toContain(LAYERS.title)
+  })
+
+  it('one rule says what is background, under every preset', () => {
+    expect(LAYERS.background).toMatch(
+      /Tests, docs, styling, generated files, lockfiles and build wiring always go there/,
+    )
+    // The pull request doctrine teaches the same layers: only the guide differs.
+    expect(PR_DOCTRINE.layers).toBe(LAYERS)
+  })
+
+  it('the full post may fix the split the draft guessed', () => {
+    expect(LAYERS.draft).toMatch(/Keep a draft title where its layer still stands/)
+    expect(LAYERS.draft).toMatch(/fix the split in the full post/)
+  })
+
+  it('the built-ins leave titles and summaries to the doctrine, and say what is theirs', () => {
+    const [concept, importance] = BUILT_IN_PRESETS
+    // Importance: what is key, the budget in lines, and the order by cost.
+    expect(importance!.instructions).toMatch(/what stopped happening/)
+    expect(importance!.instructions).toMatch(/about 150 changed lines/)
+    expect(importance!.instructions).toMatch(/Never list a file whole in a key layer/)
+    expect(importance!.instructions).not.toMatch(/titled as the question/)
+    // Concept: the same hunt for what stopped happening, and tests out of the way.
+    expect(concept!.instructions).toMatch(/what stopped happening/)
+    expect(concept!.instructions).toMatch(
+      /Tests, docs, styling, generated files and lockfiles go to background/,
+    )
   })
 
   it('every layers ack gets its polling line from the review, like any ack', () => {
@@ -1589,11 +1631,11 @@ describe('the layers payload names what the layers are for', () => {
     expect(prompt).toContain('yours to pick')
   })
 
-  it('with every preset switched off, Concept is the one to follow', () => {
+  it('with every preset switched off, Importance is the one to follow', () => {
     const off = { ...settings, disabled: BUILT_IN_PRESETS.map((p) => p.id).concat('mine1') }
     const prompt = buildLayersRequestPrompt({ repo, changeset: null }, null, { kind: 'auto' }, off)
-    expect(prompt).toContain('the "Concept" preset')
-    expect(prompt).toContain('"preset": { "id": "concept" }')
+    expect(prompt).toContain('the "Importance" preset')
+    expect(prompt).toContain('"preset": { "id": "importance" }')
     expect(prompt).not.toContain('yours to pick')
   })
 
