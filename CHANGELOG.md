@@ -7,6 +7,10 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.37.0] — 2026-12-03
+
 ### Changed
 
 - **Left to choose, the agent picks the preset by size.** It used to pick by
@@ -1369,7 +1373,8 @@ shipped in it, written as a starting point rather than a history.
 - **Guided reading** — splitting a large change into an ordered sequence of small,
   reviewable sections — is designed but not built.
 
-[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.36.0...HEAD
+[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.37.0...HEAD
+[0.37.0]: https://github.com/DiffoHQ/diffo/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/DiffoHQ/diffo/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/DiffoHQ/diffo/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/DiffoHQ/diffo/compare/v0.33.0...v0.34.0
