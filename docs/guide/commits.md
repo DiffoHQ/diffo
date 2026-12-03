@@ -17,9 +17,23 @@ unread.
 
 | Key | |
 | --- | --- |
-| `]` / `[` | Next / previous commit |
+| `]` / `[` | Next / previous commit, or the next / previous layer in a commit with layers |
 | `n` | Next unread file, on into the next commit once this one is read |
 | `J` / `K` | Next / previous file in this commit |
+
+## Layers inside a commit
+
+The agent can layer a commit on its own: the steps of that commit alone, in
+the order it would explain them. Each commit with layers lists them under its
+row, with the same files, lines and marks as a step, and the pane reads one of
+them at a time, its files in the layer's order.
+`]` and `[` walk the layers of the commit, then go on to the next commit.
+
+Lines of the commit that no layer of it claims gather in a last step, *Not in
+any layer*. A rebase or an amend that keeps the commit's message carries its
+layers to the new commit. When two commits on the branch have the same
+message, the layers of those commits are not carried, because Diffo cannot
+tell which new commit is which.
 
 ## Marks and comments
 

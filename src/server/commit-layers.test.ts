@@ -1,0 +1,359 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { ChangesetSpec } from '../shared/types.js'
+import { listCommitMessages } from './commits.js'
+import { DiffoDb } from './db.js'
+import { DeliveryQueue } from './delivery.js'
+import { createApp } from './index.js'
+import { buildLayersRequestPrompt, commitHunkListLines } from './prompt.js'
+import { parseReview, ReviewStore } from './review.js'
+import { ChangesetStore } from './store.js'
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  for (const fn of cleanups.splice(0)) fn()
+})
+
+function git(dir: string, ...args: string[]): string {
+  return execFileSync('git', args, {
+    cwd: dir,
+    encoding: 'utf-8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+}
+
+const SPEC: ChangesetSpec = { kind: 'branch', base: 'main' }
+
+function featureRepo(): { root: string; first: string; second: string } {
+  const root = mkdtempSync(join(tmpdir(), 'diffo-commit-layers-'))
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }))
+  git(root, 'init', '-b', 'main')
+  git(root, 'config', 'user.email', 'test@example.com')
+  git(root, 'config', 'user.name', 'Test')
+  git(root, 'config', 'commit.gpgsign', 'false')
+  writeFileSync(join(root, 'seed.ts'), 'export const seed = 1\n')
+  git(root, 'add', '-A')
+  git(root, 'commit', '-m', 'seed')
+  git(root, 'checkout', '-b', 'feature')
+  writeFileSync(join(root, 'parse.ts'), 'export const parse = 1\n')
+  writeFileSync(join(root, 'parse.test.ts'), 'parse()\n')
+  git(root, 'add', '-A')
+  git(root, 'commit', '-m', 'Parse the date')
+  const first = git(root, 'rev-parse', 'HEAD').trim()
+  writeFileSync(join(root, 'weekday.ts'), 'export const weekday = 1\n')
+  git(root, 'add', '-A')
+  git(root, 'commit', '-m', 'Resolve weekdays')
+  const second = git(root, 'rev-parse', 'HEAD').trim()
+  return { root, first, second }
+}
+
+function setup() {
+  const repo = featureRepo()
+  const dbDir = `${repo.root}-db`
+  cleanups.push(() => rmSync(dbDir, { recursive: true, force: true }))
+  const db = new DiffoDb(join(dbDir, 'diffo.db'))
+  const store = new ChangesetStore(repo.root, SPEC)
+  const review = new ReviewStore(repo.root, db, SPEC)
+  const queue = new DeliveryQueue()
+  const app = createApp({ root: repo.root, spec: SPEC, clientDir: '/nope' }, store, review, queue)
+  return { ...repo, store, review, queue, app }
+}
+
+async function post(app: ReturnType<typeof setup>['app'], body: unknown) {
+  return app.request('/api/review/layers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+describe('POST /api/review/layers with commits', () => {
+  it('stores each commit its own layers, checked against that commit, and leaves the steps alone', async () => {
+    const { app, review, first, second } = setup()
+    const res = await post(app, {
+      commits: [
+        {
+          sha: first,
+          layers: [
+            { title: 'Parser', files: ['parse.ts'] },
+            { title: 'Its test', kind: 'background', files: ['parse.test.ts'] },
+          ],
+        },
+        { sha: second, layers: [{ title: 'Weekdays', files: ['weekday.ts'] }] },
+      ],
+    })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      commits: { sha: string; layers: number; uncovered: unknown[] }[]
+    }
+    expect(body.commits).toEqual([
+      { sha: first, layers: 2, uncovered: [] },
+      { sha: second, layers: 1, uncovered: [] },
+    ])
+    const state = review.get()
+    expect(state.layers).toBeUndefined()
+    expect(state.commitLayers?.[first]?.items.map((l) => l.title)).toEqual(['Parser', 'Its test'])
+    expect(state.commitLayers?.[first]?.message).toEqual({ subject: 'Parse the date' })
+    expect(state.commitLayers?.[second]?.items.map((l) => l.title)).toEqual(['Weekdays'])
+  })
+
+  it('replaces only the commits a post names, and keeps ids for matching titles', async () => {
+    const { app, review, first, second } = setup()
+    await post(app, {
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+        { sha: second, layers: [{ title: 'Weekdays', files: ['weekday.ts'] }] },
+      ],
+    })
+    const before = review.get().commitLayers!
+    await post(app, {
+      commits: [
+        {
+          sha: first,
+          layers: [
+            { title: 'Parser', files: ['parse.ts'] },
+            { title: 'Test', files: ['parse.test.ts'] },
+          ],
+        },
+      ],
+    })
+    const after = review.get().commitLayers!
+    expect(after[second]).toEqual(before[second])
+    expect(after[first]?.items[0]?.id).toBe(before[first]?.items[0]?.id)
+    expect(after[first]?.items.map((l) => l.title)).toEqual(['Parser', 'Test'])
+  })
+
+  it('reports the lines a commit leaves in no layer, against that commit alone', async () => {
+    const { app, first } = setup()
+    const res = await post(app, {
+      commits: [{ sha: first, layers: [{ title: 'Parser', files: ['parse.ts'] }] }],
+    })
+    const body = (await res.json()) as { commits: { uncovered: { path: string }[] }[] }
+    expect(body.commits[0]?.uncovered.map((u) => u.path)).toEqual(['parse.test.ts'])
+  })
+
+  it('refuses a commit that is not on the branch, and a line two layers of one commit claim', async () => {
+    const { app, review, root, first } = setup()
+    const seed = git(root, 'rev-parse', 'main').trim()
+    const outside = await post(app, {
+      commits: [{ sha: seed, layers: [{ title: 'Seed', files: ['seed.ts'] }] }],
+    })
+    expect(outside.status).toBe(400)
+    expect(((await outside.json()) as { error: string }).error).toMatch(/not one of this changeset/)
+    const twice = await post(app, {
+      commits: [
+        {
+          sha: first,
+          layers: [
+            { title: 'A', files: ['parse.ts'] },
+            { title: 'B', files: ['parse.ts'] },
+          ],
+        },
+      ],
+    })
+    expect(twice.status).toBe(400)
+    expect(review.get().commitLayers).toBeUndefined()
+  })
+
+  it('refuses a layer file that is not in that commit’s diff', async () => {
+    const { app, review, first } = setup()
+    const res = await post(app, {
+      commits: [{ sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'weekday.ts'] }] }],
+    })
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { error: string }).error).toMatch(
+      /not in this commit's diff: weekday\.ts/,
+    )
+    expect(review.get().commitLayers).toBeUndefined()
+  })
+
+  it('leaves the reviewer’s ask standing when a post holds only commits, and says so', async () => {
+    const { app, queue, first } = setup()
+    await app.request('/api/review/layers/request', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ note: 'by risk' }),
+    })
+    await (await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } })).text()
+    const res = await post(app, {
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    })
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { note?: string }).note).toMatch(/post the steps too/)
+    expect(queue.peekLayersAsk()).toMatchObject({ note: 'by risk' })
+    expect(queue.layersRequest()).toBe('outlining')
+  })
+
+  it('leaves the open’s parked ask for the next poll when a post holds only commits', async () => {
+    const { app, queue, first } = setup()
+    await app.request('/api/review/layers/request', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ atOpen: true }),
+    })
+    expect(queue.layersRequest()).toBe('queued')
+    await post(app, {
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    })
+    expect(queue.layersRequest()).toBe('queued')
+    const res = await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } })
+    const payload = JSON.parse((await res.text()).trim()) as { kind: string; prompt: string }
+    expect(payload.kind).toBe('layers')
+    expect(payload.prompt).toContain('just opened')
+  })
+
+  it('points the agent at git diff for the uncommitted files past the cap', () => {
+    const lines = commitHunkListLines([
+      {
+        sha: 'uncommitted',
+        subject: 'Uncommitted',
+        files: Array.from({ length: 301 }, (_, i) => ({
+          path: `u${i}.ts`,
+          oldPath: null,
+          status: 'added' as const,
+          kind: 'text' as const,
+          staged: false,
+          hunks: [],
+        })),
+      },
+    ])
+    expect(lines.at(-1)).toContain('`git diff HEAD`')
+  })
+
+  it('keeps the steps layers when commits arrive next to them', async () => {
+    const { app, review, first } = setup()
+    const res = await post(app, {
+      items: [{ title: 'All of it', files: ['parse.ts', 'parse.test.ts', 'weekday.ts'] }],
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    })
+    expect(res.status).toBe(200)
+    expect(review.get().layers?.items.map((l) => l.title)).toEqual(['All of it'])
+    expect(review.get().commitLayers?.[first]?.items).toHaveLength(1)
+  })
+})
+
+describe('ReviewStore.reconcileCommitLayers', () => {
+  it('carries a commit’s layers across an amend that keeps the message, and drops a reworded one', async () => {
+    const { review, root, second } = setup()
+    review.setCommitLayers([
+      {
+        sha: second,
+        items: [{ title: 'Weekdays', files: ['weekday.ts'] }],
+        message: { subject: 'Resolve weekdays' },
+      },
+    ])
+    writeFileSync(join(root, 'weekday.ts'), 'export const weekday = 2\n')
+    git(root, 'commit', '-a', '--amend', '--no-edit')
+    const amended = git(root, 'rev-parse', 'HEAD').trim()
+    review.reconcileCommitLayers(await listCommitMessages(root, SPEC))
+    expect(Object.keys(review.get().commitLayers ?? {})).toEqual([amended])
+
+    git(root, 'commit', '--amend', '-m', 'Resolve every weekday')
+    review.reconcileCommitLayers(await listCommitMessages(root, SPEC))
+    expect(review.get().commitLayers).toBeUndefined()
+  })
+})
+
+describe('ReviewStore.reconcileCommitLayers with a shared message', () => {
+  it('does not move layers when two commits have the same message', async () => {
+    const { review, root, second } = setup()
+    review.setCommitLayers([
+      {
+        sha: second,
+        items: [{ title: 'Weekdays', files: ['weekday.ts'] }],
+        message: { subject: 'wip' },
+      },
+    ])
+    git(root, 'commit', '--amend', '-m', 'wip')
+    writeFileSync(join(root, 'later.ts'), 'export const later = 1\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-m', 'wip')
+    review.reconcileCommitLayers(await listCommitMessages(root, SPEC))
+    expect(review.get().commitLayers).toBeUndefined()
+  })
+})
+
+describe('parseReview with commit layers', () => {
+  it('drops an entry whose key is not a full sha', () => {
+    const layer = {
+      items: [{ id: 'l', title: 'A', files: ['a.ts'] }],
+      postedAt: '2026-12-01T00:00:00Z',
+    }
+    const parsed = parseReview(
+      JSON.stringify({
+        threads: [],
+        commitLayers: { abc: layer, ['c'.repeat(40)]: layer, uncommitted: layer },
+      }),
+    )
+    expect(Object.keys(parsed?.commitLayers ?? {})).toEqual(['c'.repeat(40), 'uncommitted'])
+  })
+})
+
+describe('the layers ask on a branch with commits', () => {
+  it('lists the commits in a poll that comes right after the server starts', async () => {
+    const { app, first, second } = setup()
+    await app.request('/api/review/layers/request', { method: 'POST' })
+    const res = await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } })
+    const payload = JSON.parse((await res.text()).trim()) as { kind: string; prompt: string }
+    expect(payload.kind).toBe('layers')
+    expect(payload.prompt).toContain(`${first}  Parse the date`)
+    expect(payload.prompt).toContain(`${second}  Resolve weekdays`)
+  })
+
+  it('lists every commit when the file cap runs out, and caps only the files', () => {
+    const many = (prefix: string, n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        path: `${prefix}${i}.ts`,
+        oldPath: null,
+        status: 'added' as const,
+        kind: 'text' as const,
+        staged: false,
+        hunks: [],
+      }))
+    const lines = commitHunkListLines([
+      { sha: 'a'.repeat(40), subject: 'Big', files: many('a', 300) },
+      { sha: 'b'.repeat(40), subject: 'Next', files: many('b', 2) },
+    ])
+    expect(lines).toContain(`  ${'b'.repeat(40)}  Next`)
+    expect(lines.some((l) => l.includes('b0.ts'))).toBe(false)
+    expect(lines).toContain(`    … and 2 more files; read them with \`git show ${'b'.repeat(40)}\``)
+  })
+
+  it('lists each commit with its own hunks and the commits doctrine', () => {
+    const prompt = buildLayersRequestPrompt(
+      {
+        repo: { name: 'r', branch: 'feature' } as never,
+        changeset: null,
+        commits: [
+          { sha: 'a'.repeat(40), subject: 'Parse the date', files: [] },
+          { sha: 'b'.repeat(40), subject: 'Resolve weekdays', files: [] },
+        ],
+      },
+      null,
+    )
+    expect(prompt).toContain('Commits: a branch with several commits can also be layered')
+    expect(prompt).toContain(`${'a'.repeat(40)}  Parse the date`)
+    expect(prompt).toContain(`${'b'.repeat(40)}  Resolve weekdays`)
+  })
+
+  it('says nothing about commits for a single commit', () => {
+    const prompt = buildLayersRequestPrompt(
+      {
+        repo: { name: 'r', branch: 'feature' } as never,
+        changeset: null,
+        commits: [{ sha: 'a'.repeat(40), subject: 'Only one', files: [] }],
+      },
+      null,
+    )
+    expect(prompt).not.toContain('Commits:')
+  })
+})

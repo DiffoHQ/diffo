@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type CommitInfo, type FileChange, type Hunk, UNCOMMITTED } from '../../shared/types.js'
+import { resolveLayers } from '../layers.js'
 import { CommitRail, commitProgress } from './CommitRail.js'
 
 afterEach(cleanup)
@@ -69,6 +70,42 @@ describe('CommitRail', () => {
     expect(rows[0]!.getAttribute('aria-current')).toBe('true')
     expect(rows[0]!.textContent).toContain('aaaaaaa · Ada')
     expect(rows[0]!.textContent).toContain('+3')
+  })
+
+  it('lists every layered commit’s layers under its row, as the steps rows, and picks one', () => {
+    const onPickLayer = vi.fn()
+    const layers = (items: { id: string; title: string; files: string[] }[]) => ({
+      items,
+      postedAt: '2026-11-30T00:00:00Z',
+    })
+    const layersBySha = new Map([
+      [
+        'aaaaaaa1',
+        resolveLayers(
+          layers([{ id: 'l1', title: 'Parser', files: ['src/parse.ts'] }]),
+          FILES.get('aaaaaaa1')!,
+        ),
+      ],
+      [
+        'bbbbbbb2',
+        resolveLayers(
+          layers([{ id: 'l2', title: 'Weekday rule', files: ['src/weekday.ts'] }]),
+          FILES.get('bbbbbbb2')!,
+        ),
+      ],
+    ])
+    const { container } = rail({ layersBySha, activeLayerKey: 'l1', onPickLayer })
+    const rows = [...container.querySelectorAll('.ch-steps .row-layer')]
+    expect(rows.map((r) => r.querySelector('.row-base')?.textContent)).toEqual([
+      'Parser',
+      'Weekday rule',
+      'Not in any layer',
+    ])
+    expect(rows[0]!.textContent).toContain('1 file')
+    expect(rows[0]!.getAttribute('aria-current')).toBe('true')
+    expect(rows[1]!.getAttribute('aria-current')).toBeNull()
+    fireEvent.click(screen.getByText('Weekday rule'))
+    expect(onPickLayer).toHaveBeenCalledWith('bbbbbbb2', 'l2')
   })
 
   it('picks a commit from its row', () => {

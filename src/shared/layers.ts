@@ -14,7 +14,7 @@ import {
   layerFileRef,
   parseLineSpan,
 } from './review.js'
-import type { DiffLine, FileChange, Hunk } from './types.js'
+import { type DiffLine, type FileChange, type Hunk, UNCOMMITTED } from './types.js'
 
 // Validation for a layers post, shared by the CLI (so the agent hears about a
 // bad payload before it leaves the machine) and the server (which trusts
@@ -333,8 +333,14 @@ export function parseLayersInput(raw: unknown): LayersParse {
 }
 
 /** What a `layers` post carries besides the list: the preset it follows. */
+export interface CommitLayersInput {
+  sha: string
+  items: LayerInput[]
+}
+
 export interface LayersPostInput {
   items: LayerInput[]
+  commits?: CommitLayersInput[]
   preset?: LayersPresetUse
   /** The quick first pass — titles, order, files, a line each — posted so the
    * reviewer starts reading while the agent writes the rest; the full post
@@ -358,7 +364,11 @@ export function parseLayersPost(raw: unknown): LayersPostParse {
     return { ok: false, error: 'expected a list of layers, or { layers, preset? }' }
   }
   const o = raw as Record<string, unknown>
-  const parsed = parseLayersInput(o.layers)
+  const commits = parseCommitsInput(o.commits)
+  if (!commits.ok) return commits
+  const hasCommits = commits.commits.length > 0
+  const parsed: LayersParse =
+    o.layers === undefined && hasCommits ? { ok: true, items: [] } : parseLayersInput(o.layers)
   if (!parsed.ok) return parsed
   const use = parsePresetUse(o.preset)
   if (!use.ok) return use
@@ -369,10 +379,44 @@ export function parseLayersPost(raw: unknown): LayersPostParse {
     ok: true,
     post: {
       items: parsed.items,
+      ...(hasCommits ? { commits: commits.commits } : {}),
       ...(use.use ? { preset: use.use } : {}),
       ...(o.draft === true ? { draft: true as const } : {}),
     },
   }
+}
+
+const COMMIT_SHA = /^[0-9a-f]{40}$/
+
+function parseCommitsInput(
+  raw: unknown,
+): { ok: true; commits: CommitLayersInput[] } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, commits: [] }
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: '"commits" must be a list of { sha, layers }' }
+  }
+  const commits: CommitLayersInput[] = []
+  const seen = new Set<string>()
+  for (const [i, entry] of raw.entries()) {
+    const where = `commit ${i + 1}`
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      return { ok: false, error: `${where}: each entry is an object { sha, layers }` }
+    }
+    const c = entry as Record<string, unknown>
+    const sha = typeof c.sha === 'string' ? c.sha.trim() : ''
+    if (sha !== UNCOMMITTED && !COMMIT_SHA.test(sha)) {
+      return {
+        ok: false,
+        error: `${where}: "sha" must be a full 40-character commit sha from the ask, or "${UNCOMMITTED}"`,
+      }
+    }
+    if (seen.has(sha)) return { ok: false, error: `${where}: commit ${sha} is listed twice` }
+    seen.add(sha)
+    const parsed = parseLayersInput(c.layers)
+    if (!parsed.ok) return { ok: false, error: `${where} (${sha.slice(0, 7)}): ${parsed.error}` }
+    commits.push({ sha, items: parsed.items })
+  }
+  return { ok: true, commits }
 }
 
 // ---------- ranges against hunks ----------
