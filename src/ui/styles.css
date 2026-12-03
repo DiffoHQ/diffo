@@ -7791,8 +7791,7 @@ button.sym-def:focus-visible .sym-pv-open {
 }
 
 .ex {
-  --ex-line: 20px;
-  --ex-pad: 14px;
+  --ex-pad: 0.5em;
   --ex-guide: color-mix(in srgb, var(--ink-3) 22%, transparent);
   --ex-folder: color-mix(in srgb, var(--acc) 45%, var(--ink-3));
   display: flex;
@@ -8282,7 +8281,7 @@ button.sym-def:focus-visible .sym-pv-open {
   flex-shrink: 0;
   gap: 2px;
   height: 28px;
-  padding: 0 var(--ex-pad);
+  padding: 0 14px;
   overflow: hidden;
   border-bottom: 1px solid var(--hair-2);
   color: var(--ink-3);
@@ -8393,23 +8392,33 @@ button.sym-def:focus-visible .sym-pv-open {
 .ex-lines {
   min-width: 100%;
   border-collapse: collapse;
+  /* The diff's own type (.hunk-lines): the same code reads the same here. */
   font-family: var(--mono);
-  font-size: var(--t-13);
-  line-height: var(--ex-line);
+  font-size: var(--t-125);
+  line-height: 1.65;
 }
 
-/* The gutter: numbers right-aligned against a hairline, quiet until they mark
- * the line you came for. */
+.ex-row {
+  height: calc(1.65 * var(--t-125));
+}
+
+.ex-row:not(.ex-cur, .ex-impl, .ex-sel):hover > td {
+  background: var(--fill);
+}
+
+/* The gutter: the diff's line numbers, pinned while the code scrolls sideways,
+ * quiet until they mark the line you came for. */
 .ex-ln {
   position: sticky;
   left: 0;
   z-index: 1;
   width: 1%;
-  min-width: 56px;
-  padding: 0 12px 0 18px;
-  border-right: 1px solid var(--hair-2);
+  min-width: 4.4em;
+  padding: 0 0.9em 0 1.4em;
+  border-right: 1px solid var(--hair);
   background: var(--raised);
-  color: color-mix(in srgb, var(--ink-3) 75%, transparent);
+  color: var(--ink-3);
+  font-size: var(--t-11);
   text-align: right;
   vertical-align: top;
   font-variant-numeric: tabular-nums;
@@ -8418,7 +8427,7 @@ button.sym-def:focus-visible .sym-pv-open {
 
 .ex-src {
   position: relative;
-  padding: 0 32px 0 var(--ex-pad);
+  padding: 0 2.5em 0 var(--ex-pad);
   white-space: pre;
   tab-size: 4;
 }

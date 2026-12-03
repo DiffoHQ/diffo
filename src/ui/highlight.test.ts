@@ -1,6 +1,13 @@
 import type { ThemedToken } from 'shiki/core'
 import { describe, expect, it } from 'vitest'
-import { langForPath, patchLineKind, symbolRuns, tokenizeLines } from './highlight.js'
+import {
+  type LineTokens,
+  langForPath,
+  patchLineKind,
+  symbolRuns,
+  tokenizeInSlices,
+  tokenizeLines,
+} from './highlight.js'
 
 function token(parts: [string, string][]): ThemedToken {
   return {
@@ -108,5 +115,55 @@ describe('patchLineKind', () => {
   it('leaves lines of other files alone', async () => {
     const tokens = await tokenizeLines(['-1', '+1'], 'src/a.ts', false)
     expect(tokens!.map(patchLineKind)).toEqual([null, null])
+  })
+})
+
+describe('tokenizeInSlices', () => {
+  const lines = [
+    'const a = 1',
+    '/* a comment that',
+    '   crosses a slice edge',
+    '   and ends here */',
+    'const s = `a template',
+    'string`',
+    'function f() { return a }',
+  ]
+
+  it('colours a file sliced exactly as in one go, across slice edges', async () => {
+    // A token's offset is into the code it was cut from — the slice, not the
+    // file — and nothing reads it: compare what is drawn.
+    const drawn = (tokens: LineTokens[] | null) =>
+      tokens?.map((line) =>
+        line.map((t) => ({ content: t.content, color: t.color, explanation: t.explanation })),
+      )
+    const whole = await tokenizeLines(lines, 'a.ts', false)
+    let sliced: LineTokens[] | null = null
+    await tokenizeInSlices(
+      lines,
+      'a.ts',
+      false,
+      (t) => (sliced = t),
+      new AbortController().signal,
+      2,
+    )
+    expect(drawn(sliced)).toEqual(drawn(whole))
+    expect(drawn(whole)?.[2]?.[0]?.explanation?.[0]?.scopes.at(-1)?.scopeName).toMatch(/^comment/)
+  })
+
+  it('stops when aborted', async () => {
+    const stop = new AbortController()
+    const seen: number[] = []
+    await tokenizeInSlices(
+      lines,
+      'a.ts',
+      false,
+      (t) => {
+        seen.push(t.length)
+        stop.abort()
+      },
+      stop.signal,
+      2,
+    )
+    expect(seen).toEqual([2])
   })
 })
