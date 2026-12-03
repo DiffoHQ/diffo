@@ -178,6 +178,7 @@ The loop:
    them only when the reviewer asks, in chat or through the poll as a
    \`"kind": "layers"\` payload: \`diffo layers --json '<post>'\` —
    ${LAYERS.post} (\`diffo layers --stdin\`). Each layer is ${LAYERS.what}.
+   Title: ${LAYERS.title}.
    Summary: ${LAYERS.summary}. Diagram: ${LAYERS.diagram}.
    Order: ${LAYERS.order}. ${LAYERS.mechanical}. ${LAYERS.background}.
    ${LAYERS.stance}. The ask names a preset — what the layers are for — or
@@ -665,14 +666,15 @@ Skipping: only an ask the open made under "When it helps" may be skipped —
 ${LAYERS.skip}.
 
 Each layer is ${LAYERS.what}.
+Title: ${LAYERS.title}.
 Summary: ${LAYERS.summary}.
 Picture: ${LAYERS.diagram}:
 
   ${GUIDE_CLASSDEFS[0]}
   ${GUIDE_CLASSDEFS[1]}
 
-Order: ${LAYERS.order} — unless the ask's preset says otherwise; its
-instructions decide what goes in the layers and in what order.
+Order: ${LAYERS.order}. The preset's instructions
+decide what goes in the layers, in what order, and what goes to background.
 ${LAYERS.mechanical}.
 ${LAYERS.background}.
 ${LAYERS.stance}.
@@ -697,7 +699,7 @@ Examples:
   diffo layers --suggest "the parser change explains the rest"
   diffo layers --skip "one guard added in a single function"
   diffo layers --suggest "38 files, most of them implementation" --preset importance
-  diffo layers --json '[{"title":"Parser contract","summary":"The contract the rest of the change leans on: bad input now comes back as null, not an exception.","files":["src/parse.ts"],"decisions":[{"text":"Bad input returns null, not a throw","detail":"Callers already branch on null for a missing value; a throw would need a try at every site.","at":"src/parse.ts:41-46"}]},{"title":"Callers adapted","kind":"mechanical","summary":"Call sites following the new return type.","files":["src/cli.ts","src/api.ts"]}]'`,
+  diffo layers --json '[{"title":"Bad input now parses to null instead of throwing","summary":"Before, a malformed value threw from parse; now it comes back as null. Callers that did not catch the throw now carry a null forward instead of stopping.","files":[{"path":"src/parse.ts","highlight":["41-46"]}],"decisions":[{"text":"An empty string counts as bad input","detail":"It used to parse to an empty record; it is null now, like any other malformed value.","at":"src/parse.ts:44"}]},{"title":"Call sites and tests","kind":"background","files":["src/parse.ts","src/cli.ts","src/api.ts","src/parse.test.ts"]}]'`,
   preset: `diffo preset: the reviewer's layers presets — list them, show one, edit one, answer about one
 
 Usage: diffo preset list                       every preset, with whether it is on

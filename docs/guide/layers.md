@@ -1,15 +1,17 @@
 # Read it in layers
 
 A diff arrives in alphabetical order, which is almost never the order it should
-be read in. **Layers** are the agent's reading plan: the change as ordered steps,
-each with a title, a short summary, and the files that belong to it. You read one
-layer at a time, in the order the agent would explain it.
+be read in. **Layers** are the agent's reading plan: the change split into a few
+layers, each with a title that says what it now makes true, a two-sentence
+summary, and the lines that belong to it. You read the titles first, then one
+layer at a time, and skip what the agent set aside as background.
 
 ![Layers in Diffo: the header chip suggests layers and the reviewer accepts; the request crosses to the agent, which splits the 13-file change into four ordered layers and posts them with diffo layers; the layers land in the rail, the first layer's card draws its diagram, its files are read and ticked, and \] steps to the second and third layers.](../assets/readme-layers.svg){.clip .clip-light}
 ![Layers in Diffo: the header chip suggests layers and the reviewer accepts; the request crosses to the agent, which splits the 13-file change into four ordered layers and posts them with diffo layers; the layers land in the rail, the first layer's card draws its diagram, its files are read and ticked, and \] steps to the second and third layers.](../assets/readme-layers-dark.svg){.clip .clip-dark}
 
-**Too big to read whole?** Layer it by **Importance** and review only the paths that
-decide something. [See it on a 20,000-line change](#what-the-layers-are-for).
+**Ship fast, ship safe.** A change too big to read in one sitting is layered by
+**Importance**: you read only the lines that decide how the system behaves, and the
+rest waits in background. [See it on a 20,000-line change](#what-the-layers-are-for).
 
 Layers come from the agent only. The session that wrote the change still
 remembers the order it would explain it in; Diffo never guesses a plan from
@@ -59,9 +61,10 @@ way a thread does; a file the summary names is a click away.
 Each layer carries its own progress, read off the same hunk marks
 **Finish review** reports. A layer tagged *mechanical* changes no behaviour, a
 rename or call sites following a signature, and keeps its files folded. A
-layer tagged *background* is how the change is done rather than what you
-decide on: implementation the other layers already describe, tests, build
-wiring. Once there are background layers, the tab groups them under two
+layer tagged *background* is what you can skip. Tests, docs, styling,
+generated files, lockfiles and build wiring always go there; by Importance,
+so does the implementation behind the key layers. Once there are background
+layers, the tab groups them under two
 quiet labels that fold: **Key changes** and **Other changes**, each with how
 many layers it holds and its lines added and removed. Other changes starts
 folded; open it to check something, and a layer in it reads like any other.
@@ -171,9 +174,21 @@ it: *Layered by* **Importance**.
 
 | Preset | You get | Use it when |
 | --- | --- | --- |
-| **Concept** | One idea per layer, in the order it was built; each one you could approve on its own | You'll read the whole change |
-| **Importance** | Only the lines that matter: at most five layers and about 150 lines, each titled as a question; the rest in background | You'll sign it off: too big to read, or a second look |
-| **Let the agent choose** | The default: the agent picks one and says why | You're not sure |
+| **Importance** | Only the lines that decide how the system behaves: up to seven layers and about 150 lines, one rule per layer, the costliest first; everything else in background | The change is too big to read in one sitting, and you want to sign it off fast and still safely |
+| **Concept** | One feature, refactor or fix per layer, three to eight for most changes, each building on the ones before; tests and docs in background | You'll read the whole change |
+| **Let the agent choose** | The default. The agent goes by size and says so: Concept up to about 500 changed lines, Importance past that. Tests, docs, styling and generated files are not counted | You're not sure |
+
+By **Importance** a line is key when it sets or changes a rule of the system:
+
+- **data**: what is stored and in what shape, a migration, anything that cannot be taken back
+- **authority**: who may do what
+- **contracts**: what callers and other systems get, a limit, a default
+- **the rule itself**: the condition or value that decides the outcome
+- **effects** that leave the system or cannot be undone
+- **what stopped happening**: a check that no longer runs, an error that no longer surfaces
+
+Imports, renames, moved code, call sites, styling, tests, docs and generated files are
+never key, however large.
 
 ![A 20,418-line pull request in Diffo, layered by Importance: organizations, roles and SSO across 214 files, opened alphabetical. The reviewer picks Importance under Layer by and asks the agent, which keeps 152 lines in five key layers, the deciding sections of each: the schema migration, the SSO sign-in, the roles and permission checks, the API routes that break, and the API keys it removed. UI, call sites, tests, fixtures and docs go to Other changes, folded.](../assets/readme-importance.svg){.clip .clip-light}
 ![A 20,418-line pull request in Diffo, layered by Importance: organizations, roles and SSO across 214 files, opened alphabetical. The reviewer picks Importance under Layer by and asks the agent, which keeps 152 lines in five key layers, the deciding sections of each: the schema migration, the SSO sign-in, the roles and permission checks, the API routes that break, and the API keys it removed. UI, call sites, tests, fixtures and docs go to Other changes, folded.](../assets/readme-importance-dark.svg){.clip .clip-dark}
@@ -235,11 +250,28 @@ always private; GitHub has no layers to post it to.
 
 ## What a layer may say
 
-A summary follows the guide's rule: it orients your reading and never pre-reviews
-it. It says what the step is about and gives the context its files cannot show on
-their own; no verdicts, nothing declared "fine". The order is the order you would
-explain the change in, the file that explains the rest first and mechanical
-consequences last, not the order it was written in.
+**The title is the finding.** It is one sentence saying what is now true, so
+reading the titles alone tells you what the change does:
+
+| Not this | This |
+| --- | --- |
+| Export permissions | Any workspace member can now export the whole workspace |
+| Is every retry still bounded? | Webhook deliveries to a failing endpoint now retry forever |
+| Refactor the auth middleware | Sessions are no longer checked against the workspace in the URL |
+
+A title states only what the layer's lines show. Background and mechanical
+layers are titled plainly by what they hold: *Tests*, *Call sites and imports*.
+
+**The summary is two sentences**, about forty words: what was true before and
+what is true now, with the real values, then what follows from it. It follows
+the guide's rule: it orients your reading and never pre-reviews it; no
+verdicts, nothing declared "fine". When a behaviour change is one nobody asked
+for, the summary says so.
+
+**The order is the preset's.** By Importance, what would cost the most if it
+were wrong comes first, so stopping after two layers still means you read the
+two that matter most. By Concept, each layer needs only the ones before it.
+Mechanical and background layers always come last.
 
 ## The agent's side
 

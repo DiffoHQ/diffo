@@ -4,20 +4,31 @@ import { normalizeConversationMessage, normalizeConversations } from './conversa
  * Layers presets: what the layers are for, chosen before the agent outlines.
  *
  * One change can be layered more than one way, and what the reviewer means to
- * do with it decides. Read whole, it wants one layer per concept, in the
- * order the change was built ("Concept"). Signed off rather than read, or too
- * big to read whole, it wants only the lines that matter most, inside a
- * budget, with the rest set aside ("Importance"). Two built-ins, each with a
- * rule that can be checked, and each named for what the change is layered
- * by, so the name finishes the rail's "Layered by …"; anything narrower — a
- * domain, a concern — is a preset the reviewer makes. Each
- * preset is a name, a one-liner for the menu, a line on when it fits (what
- * "Agent picks" reads), and the instructions the agent is given on top of the
- * layers doctrine. Built-ins ship here; the reviewer's own live in the shared
- * settings store, beside the voice — typed by hand, or written and revised by
- * the agent in a conversation about the preset (`PresetThread`, stored beside
- * the presets). Nothing here is per repo: a preset says how one human reads,
- * not what one codebase is.
+ * do with it decides. A change small enough to read in one sitting is read
+ * whole, one idea per layer, each building on the ones before ("Concept").
+ * A bigger one is signed off rather than read: the reviewer reads the few
+ * lines that decide how the system behaves and trusts the rest
+ * ("Importance"). Left to choose, the agent goes by size (`READ_WHOLE_MAX`),
+ * so the pick is a number and not a mood.
+ * Two built-ins, each with a rule that can be checked, and each named for
+ * what the change is layered by, so the name finishes the rail's "Layered
+ * by …"; anything narrower — a domain, a concern — is a preset the reviewer
+ * makes. Each preset is a name, a one-liner for the menu, a line on when it
+ * fits (what "Agent picks" reads), and the instructions the agent is given
+ * on top of the layers doctrine: what is a layer under this preset, in what
+ * order, within what budget, and what goes to background. How a layer is
+ * titled and summarized is the doctrine's, the same under every preset (see
+ * `LAYERS` in server/prompt.ts). Built-ins ship here; the reviewer's own
+ * live in the shared settings store, beside the voice — typed by hand, or
+ * written and revised by the agent in a conversation about the preset
+ * (`PresetThread`, stored beside the presets). Nothing here is per repo: a
+ * preset says how one human reads, not what one codebase is.
+ *
+ * The wording of the two built-ins was tested, not guessed: the same two
+ * changes, with known rule changes hidden among routine edits, were layered
+ * under each candidate text by three model tiers and scored for which rules
+ * reached a review layer, how many lines the reviewer was asked to read, and
+ * how much a reader who saw only the layers could say about the change.
  */
 
 export interface LayersPreset {
@@ -78,28 +89,40 @@ export const PRESET_MESSAGE_MAX = 2000
 /** Messages a preset's conversation keeps; the oldest go first. */
 export const PRESET_THREAD_MAX = 200
 
+/**
+ * The most changed lines a reviewer reads whole in one sitting, counted
+ * without what is background under every preset (tests, docs, styling,
+ * generated files). Up to it an agent left to choose layers by Concept, past
+ * it by Importance. Review studies put a sitting at 200 to 400 lines and
+ * find fewer defects past that. A higher line was weighed and dropped: at
+ * 2000, a 1,100-line refactor is still handed over to be read whole.
+ */
+export const READ_WHOLE_MAX = 500
+
 export const BUILT_IN_PRESETS: readonly LayersPreset[] = [
   {
     id: 'concept',
     name: 'Concept',
-    blurb: 'one idea per layer, in the order the change was built',
-    whenToUse:
-      'The reviewer will read the whole change. A feature, a fix or a refactor of ordinary size, up to a few hundred changed lines, or a bigger one made of parts that each stand alone. The one to use when nothing says otherwise.',
+    blurb: 'one idea per layer, each building on the ones before',
+    whenToUse: `A change of up to about ${READ_WHOLE_MAX} changed lines, not counting tests, docs, styling and generated files: small enough to read whole in one sitting. Also any change the reviewer said they will read whole.`,
     instructions:
-      'Give each concept in the change its own layer. A concept is one idea the reviewer can hold and approve on its own — one behaviour, one refactor, one fix — with everything that belongs to it together: the code, its call sites, its tests. It is the change you would have opened as one small pull request, and its title is the title that pull request would have had. Order the layers the way the change was built, so each needs only the ones before it: what others depend on first (a type, a schema, a helper), then what uses it, the entry point’s wiring last. Two files that change for the same reason are one layer; one file that changes for two reasons is split by range. A layer that changes behaviour which already existed says so in its summary, and anything the request did not ask for is a layer of its own, titled as what it is. Use a mechanical layer for renames and call sites that only follow a signature. Use a background layer only for generated files, lockfiles and snapshots: under this preset the reviewer reads everything else.',
+      'The reviewer reads the code of this change, one idea at a time. Give each concept its own layer. A concept is one idea the reviewer can hold and approve on its own — a feature, a refactor, a fix — with the code and the call sites that belong to it together: the change you would have opened as one small pull request. Two files that change for the same reason are one layer; one file that changes for two reasons is split between them by highlight. Before writing anything, go through the whole diff once and note in a line each every place the behaviour of the system changes, including what stopped happening — a check that no longer runs, a guarantee that no longer holds, an error that no longer surfaces — and the changes nobody asked for. Then group the notes by the idea they serve: the behaviours of one feature are one layer, titled by what that feature makes true, with the rules inside it as its decisions. A behaviour change that serves none of the ideas, or that nobody asked for, is a layer of its own, never folded into the refactor it rode in on. Most changes are three to eight layers and none needs more than ten: past that, group one level up. Within that, keep a layer to what is read in one sitting, about 300 changed lines, splitting a bigger one by its sub-ideas and folding a layer of a few lines into the concept it serves. Order them so each needs only the ones before it — what others depend on first (a type, a schema, a helper), then what uses it, the entry point’s wiring last — and between two that do not depend on each other, the one that would cost more if it were wrong goes first. Use a mechanical layer for what changes no behaviour: renames, moved code, import lines, call sites that only follow a signature. Tests, docs, styling, generated files and lockfiles go to background layers; under this preset the reviewer reads everything else.',
     builtIn: true,
   },
   {
     id: 'importance',
     name: 'Importance',
-    blurb: 'the lines that matter most; the rest in background',
-    whenToUse:
-      'The reviewer will sign the change off rather than read it. A change too big to read whole — dozens of files, most of them implementation — or one they directed and trust, with minutes for it, not an hour. Also a second look at a change that was already reviewed once.',
+    blurb: 'the lines that decide how the system behaves; the rest in background',
+    whenToUse: `A change of more than about ${READ_WHOLE_MAX} changed lines, not counting tests, docs, styling and generated files: too much to read in one sitting, so the reviewer signs it off from the few lines that decide how the system behaves and trusts the rest. Also a second look at a change already reviewed.`,
     instructions:
-      'Layer only the lines that matter most, the most important first, and keep to a budget: at most five layers, and about 150 changed lines across all of them. A line matters when the change could be wrong there in a way that is costly and nothing else would catch it. In order of importance: the data — new or changed types, schemas and stored shapes, and any line a migration cannot take back; the contracts — interfaces, public functions, routes, flags, permissions, limits and defaults that other code or people rely on; and the decisions — the few places where the change’s real logic lives: the condition that decides, the value written to disk or sent over the wire, the place an error is now swallowed or raised. Never list a file whole in a review layer, a new file included: give every file as highlights, each a range of a few lines — the type, the signature, the branch that decides — and never a whole function when its one deciding line will do. Each layer is one concern, titled as the question the reviewer answers ("Is the retry bounded?"), and its summary says in a sentence or two why these lines matter and what sits around them that was left out. When the budget cannot hold everything that qualifies, keep what is hardest to undo and name what was cut in the last layer’s summary. Everything else goes to background layers, listed whole and titled by what they are: the implementation behind the contracts, call sites, UI plumbing, tests, docs, build wiring. The test for a piece: if removing it would not change what the reviewer has to agree to, it is background.',
+      'The reviewer will not read this change. They need to know what it now makes true about the system, and to see the few lines that make it true. Split it in two: key layers, which they read, and background layers, which they skip. A changed line is key when it sets or changes a rule of the system, something other code, other people or stored data will rely on from now on. Look for these, heaviest first: data — what is stored and in what shape, a migration, a column added, dropped or backfilled, anything that cannot be taken back; authority — who may do what, a permission, an ownership check, an auth step; contracts — what callers and other systems get, a route’s request or response, a public function or interface, a payload that leaves the process, a flag, a limit, a default; the rule itself — the condition or value that decides the outcome; effects that leave or cannot be undone — a delete, a write, something sent out; and what stopped happening — a check that no longer runs, a guarantee that no longer holds, an error that no longer surfaces. A deletion counts as much as an addition and is the easiest thing to miss; a refactor or a move is where it hides. Not key, however large: imports, renames, moved code, call sites following a signature, wiring, styling, UI markup, tests, docs, generated files, lockfiles, formatting. A new file is not key because it is new; the one line in it that decides something may be. Before writing anything, go through the whole diff once and note in a line each every place the behaviour of the system changes, including the changes nobody asked for; then put notes that are the same rule into one layer. One rule per layer: two places that enforce one rule are one layer, two rules in one file are two layers. Keep to seven key layers or fewer, and to about 150 changed lines across all of them. When the change holds more rules than that, a lighter one rides as a decision in the key layer it sits closest to, with its lines highlighted there, instead of as a layer of its own. Never list a file whole in a key layer: give it as highlights of a few lines each — the condition, the signature, the statement — not the function around them. Order the key layers by what would cost the most if it were wrong and nobody looked, so a reviewer who stops after two has read the two that matter most. When more qualifies than fits, keep what is hardest to undo and name what was left out in the last key layer’s summary. Everything else goes to two to five background layers, listed whole: the implementation behind the rules, call sites and imports, UI, tests, docs and lockfile. Before posting, look through the background once more: any line there that changes what the system does is key.',
     builtIn: true,
   },
 ]
+
+/** The built-in an agent follows when it was left to choose and every preset
+ * is switched off: the one that asks the least reading of the reviewer. */
+const FALLBACK_PRESET_ID = 'importance'
 
 export const DEFAULT_PRESET_SETTINGS: LayersPresetSettings = {
   presets: [],
@@ -245,9 +268,9 @@ export function presetDefault(settings: LayersPresetSettings): string {
 }
 
 /** What the agent is told to use when "Agent picks" has nothing to pick from:
- * layers have to come out as something, and Concept is the plain one. */
+ * layers have to come out as something. */
 export function fallbackPreset(): LayersPreset {
-  return BUILT_IN_PRESETS[0]!
+  return BUILT_IN_PRESETS.find((p) => p.id === FALLBACK_PRESET_ID)!
 }
 
 /**
