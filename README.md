@@ -131,6 +131,8 @@ review: the description and the GitHub threads come with it, and the agent reads
 you as a copilot for code it did not write. Every comment has two tabs. **Comment on PR**
 goes to the author, as one review when you finish. **Ask agent** stays on your machine:
 the agent can run the tests and answer with evidence, and it never posts to GitHub.
+Reviewer agents work here too: their findings stay private, your agent drafts the
+comment for the ones that hold, and you pick which go to the author.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-pr-dark.svg">

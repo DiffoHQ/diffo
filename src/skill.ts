@@ -144,7 +144,7 @@ details travel with the CLI itself. Three steps:
    several open reviews apart: ${TAB_TITLE.what} (${TAB_TITLE.examples}).
    Every later poll is a plain \`${CLI_COMMANDS.poll}\`.
 
-**Sent to review another agent's change, in a review that is already open?**
+**Sent to review a change, in a review that is already open?**
 You are a reviewer agent, not the author: skip the steps above, run
 \`${CLI_COMMANDS.helpReviewer}\`, and start with \`${CLI_COMMANDS.join}\`
 (\`general\` when you were given no role; Diffo names you).

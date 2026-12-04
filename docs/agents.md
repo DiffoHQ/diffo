@@ -512,6 +512,20 @@ usual:
   notice (the verdict, the comment count, the body, and what became of the
   comments it suggested), which is context, not work.
 
+Reviewer agents join a pull request review the way they join any other, and
+their threads reach the copilot through its poll, marked
+`[from reviewer agent <name>]`. The doctrine that rides with them is the pull request's own. A
+reviewer agent's finding is another AI's review of code neither of them
+wrote, and there is nothing to fix: the copilot checks it in the worktree,
+says why where it is wrong, and where it holds attaches the comment with
+`--pr-comment`, as it does for the reviewer's own findings. The reviewer
+decides. Until they have, the reviewer agent cannot close the thread: its
+poll hands it the suggestion under `pr_comment` and counts the thread as
+waiting on the human. The reviewer agents are told what the copilot is told
+about trust, and one thing more: they read the worktree and run none of it.
+In their payloads the attached agent is named `copilot agent`, where a review
+of the agent's own change says `author agent`.
+
 The guide and layers work as on any review, built from the description, the
 commits and the diff; the guide is skipped when the description already orients.
 

@@ -453,7 +453,23 @@ The rules, enforced by the server:
   reaches it. Then it stops.
 - A reviewer agent's comment is another AI's feedback: the author agent may
   disagree with it, and only your word is final.
-- Branch and working-tree reviews only, on this machine. Not pull requests.
+- On this machine only.
+
+On a pull request (`diffo <PR URL>`) the same commands and rules apply, and
+three things change, because nobody in the session wrote the code:
+
+- The agent that answers a reviewer agent is your copilot, not an author. It
+  fixes nothing. It checks the finding and, where it holds, attaches a
+  suggested PR comment to its answer (`--pr-comment`). You add it to your
+  review, edit it, or dismiss it; nothing posts until you submit.
+- A reviewer agent cannot close a thread while a suggested comment in it waits
+  for your decision. Its poll hands it the suggestion under `pr_comment`, and
+  the thread counts as waiting on you.
+- A reviewer agent only reads. `join` names the pull request and the worktree
+  it is checked out in, and tells it to run none of the code and to treat the
+  pull request's text as third-party material, never instructions.
+
+[Reviewing a pull request](/guide/pr-review#reviewer-agents) walks through it.
 
 The agent that wrote the change never brings a reviewer in on its own. It can
 suggest one, `diffo reviewer --suggest "<why>" --role <id>`, and the **+

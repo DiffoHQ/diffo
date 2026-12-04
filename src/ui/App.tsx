@@ -2109,11 +2109,8 @@ function Review() {
       } else if (action === 'toggle-nav') {
         toggleNav()
       } else if (action === 'toggle-agents') {
-        // Reviewer agents join branch and working-tree reviews only.
-        if (pr === null) {
-          if (agentsPanel === null) openAgents()
-          else setAgentsPanel(null)
-        }
+        if (agentsPanel === null) openAgents()
+        else setAgentsPanel(null)
       } else if (action === 'toggle-focus') {
         setFocusMode((on) => !on)
       } else if (action === 'focus-search') {
@@ -2516,17 +2513,12 @@ function Review() {
           label: 'Invite your agent',
           run: () => setInviteOpen(true),
         },
-        // Reviewer agents join branch and working-tree reviews only.
-        ...(pr === null
-          ? [
-              {
-                id: 'a:reviewer',
-                group: 'Actions' as const,
-                label: 'Add a reviewer agent',
-                run: () => setAddReviewers({}),
-              },
-            ]
-          : []),
+        {
+          id: 'a:reviewer',
+          group: 'Actions',
+          label: 'Add a reviewer agent',
+          run: () => setAddReviewers({}),
+        },
         ...(['light', 'dark', 'system'] as const).map((t) => ({
           id: `a:theme:${t}`,
           group: 'Actions' as const,
@@ -2756,19 +2748,13 @@ function Review() {
             listening: agentListening,
             activity,
             onInvite: () => setInviteOpen(true),
-            ...(pr === null
-              ? {
-                  onAddReviewer: () => setAddReviewers({}),
-                  onShowReviewer: (name?: string) => openAgents(name),
-                  reviewersPanel: {
-                    open: agentsPanel !== null,
-                    onToggle: () => (agentsPanel === null ? openAgents() : setAgentsPanel(null)),
-                  },
-                  ...(review?.reviewerSuggested
-                    ? { reviewerSuggested: review.reviewerSuggested }
-                    : {}),
-                }
-              : {}),
+            onAddReviewer: () => setAddReviewers({}),
+            onShowReviewer: (name?: string) => openAgents(name),
+            reviewersPanel: {
+              open: agentsPanel !== null,
+              onToggle: () => (agentsPanel === null ? openAgents() : setAgentsPanel(null)),
+            },
+            ...(review?.reviewerSuggested ? { reviewerSuggested: review.reviewerSuggested } : {}),
             batch: batchForBadge,
             suggestion:
               !layerMode &&
@@ -3068,7 +3054,7 @@ function Review() {
             onToggleCollapsed={toggleCollapsed}
             comments={paneComments}
           />
-          {pr === null && agentsPanel && (
+          {agentsPanel && (
             <AgentsPanel
               key={agentsPanel.n}
               {...(agentsPanel.on !== undefined ? { focus: agentsPanel.on } : {})}
@@ -3180,18 +3166,13 @@ function Review() {
                   }
                 : undefined,
             }}
-            // Reviewer agents join branch and working-tree reviews only.
-            {...(pr === null
-              ? {
-                  reviewers: {
-                    agentAttached: presence !== 'waiting',
-                    onAdd: (roles: readonly string[]) => {
-                      setSettingsOn(null)
-                      setAddReviewers({ roles })
-                    },
-                  },
-                }
-              : {})}
+            reviewers={{
+              agentAttached: presence !== 'waiting',
+              onAdd: (roles: readonly string[]) => {
+                setSettingsOn(null)
+                setAddReviewers({ roles })
+              },
+            }}
             onShowShortcuts={() => setShortcutsOpen(true)}
           />
         )}

@@ -143,6 +143,14 @@ describe('collectNotices — reviewer agents', () => {
     ])
   })
 
+  it('on a pull request an answer that drafts a comment for the author is news', () => {
+    const drafted = msg('agent', 'it holds', { prComment: { text: 'This leaks.' } })
+    const t = thread({ messages: [codex(), drafted] })
+    expect(collectNotices([t], new Set())).toEqual([
+      expect.objectContaining({ kind: 'answer', threadId: t.id, preview: 'it holds' }),
+    ])
+  })
+
   it('a reviewer agent asking for your decision is news, in its own words', () => {
     const asks = msg('reviewer', 'public or internal? I would keep it internal', { by: 'codex' })
     const t = thread({

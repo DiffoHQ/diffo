@@ -132,6 +132,60 @@ describe('reviewerInbox', () => {
   })
 })
 
+describe('reviewerInbox — on a pull request', () => {
+  const drafted = (text = 'it holds') => ({
+    ...said('agent', text),
+    prComment: { text: 'This leaks the handle on the error path.' },
+  })
+
+  it('names the copilot agent, and hands over the comment it drafted', () => {
+    const answer = drafted()
+    const inbox = reviewerInbox([thread('t', [codex(), answer])], 'codex', true)
+    expect(inbox.threads[0]!.messages).toEqual([
+      {
+        from: 'copilot agent',
+        text: 'it holds',
+        pr_comment: 'This leaks the handle on the error path.',
+      },
+    ])
+    expect(voiceOf(answer, true)).toBe('copilot agent')
+    expect(voiceOf(answer)).toBe('author agent')
+  })
+
+  it('a thread with a suggested comment waits on the human until they decide', () => {
+    const answer = drafted()
+    const read = thread('t', [codex(), answer], { reviewerSeenAt: answer.at })
+    const waiting = reviewerInbox([read], 'codex', true)
+    expect(waiting.yourMove).toEqual([])
+    expect(waiting.counts).toMatchObject({ human: 1, yours: 0, waiting: 0 })
+    // Decided either way, it is the reviewer agent's to close.
+    for (const outcome of [
+      { kind: 'dismissed' as const, at: answer.at },
+      { kind: 'added' as const, draftThreadId: 'd', edited: false, at: answer.at },
+    ]) {
+      const decided = reviewerInbox(
+        [
+          {
+            ...read,
+            messages: [read.messages[0]!, { ...answer, prComment: { text: 'x', outcome } }],
+          },
+        ],
+        'codex',
+        true,
+      )
+      expect(decided.yourMove).toEqual([{ threadId: 't', where: 'src/a.ts:4 (new side)' }])
+      expect(decided.counts.human).toBe(0)
+    }
+    // Its own word after the draft is owed an answer again.
+    const pushedBack = reviewerInbox(
+      [{ ...read, messages: [...read.messages, codex('no')] }],
+      'codex',
+      true,
+    )
+    expect(pushedBack.counts).toMatchObject({ waiting: 1, human: 0 })
+  })
+})
+
 describe('ReviewerHub', () => {
   afterEach(() => vi.useRealTimers())
 
