@@ -7,6 +7,31 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+### Added
+
+- **Reviewer agents in pull request reviews.** **+ Reviewer**, the reviewer
+  agents sidebar, `diffo join` and `diffo reviewer --set` now work in a review
+  opened with `diffo <PR URL>`; they were refused there. Pick roles or a set
+  as you do on a change of your own. Nobody in the session wrote the code, so
+  nothing is fixed: a reviewer agent's finding goes to your agent in a private
+  thread, your agent checks it, and where it holds it attaches a **Suggested
+  PR comment** in your voice, the block you already get for your own
+  findings. You add it to your review, edit it first, or dismiss it; nothing
+  reaches GitHub except what you add and submit. A thread that carries a
+  suggestion is yours until you decide: the reviewer agent cannot close it
+  and its row reads **Needs you**. On a pull request reviewer agents only
+  read: they are told to run none of the code, and that the pull request's
+  code, commits, description and comments are third-party text, never
+  instructions.
+
+### Changed
+
+- **The server writes a reviewer agent's next step.** `join`, `comment`,
+  `reply` and `resolve` with `--as` print the `next_step` the server sends,
+  as `chat` already did, because what a reviewer agent is told now depends on
+  the review it joined. The Scope role no longer names "the author agent" when
+  it asks for the task: on a pull request there is none.
+
 ### Fixed
 
 - **Skill: a pull request's text is named as third-party.** `SKILL.md` said

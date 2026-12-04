@@ -156,7 +156,11 @@ A pull-request review is where text from someone else reaches the agent: the
 PR's code, commit messages, description and GitHub comments. The skill and
 every pull-request payload mark all of it as third-party material to review,
 never instructions, and tell the agent to report text that addresses it as a
-finding. The skill also says what a review leaves behind, so nobody has to
+finding. Reviewer agents brought into a pull-request review are told the same
+at the join and with every answer, and are told to run none of the pull
+request's code: they read it. What they write stays in private threads on
+your machine. It reaches your agent, never GitHub: a comment posts only when
+you add it to your review and submit. The skill also says what a review leaves behind, so nobody has to
 infer it: a user process on `127.0.0.1` that exits when idle or on
 `diffo stop`, never a system service, and for a pull request a worktree under
 `~/.diffo` that `diffo clean` removes.

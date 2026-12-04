@@ -355,7 +355,9 @@ export function parsePrComment(value: unknown): string | undefined {
  * open. Earlier suggestions in the same thread are superseded, decided or
  * not — a redraft replaces, it never stacks.
  */
-export function liveSuggestion(thread: ReviewThread): ReviewMessage | null {
+export function liveSuggestion(
+  thread: Pick<ReviewThread, 'messages' | 'state' | 'audience'>,
+): ReviewMessage | null {
   if (isPublic(thread) || thread.state === 'resolved') return null
   for (let i = thread.messages.length - 1; i >= 0; i--) {
     const m = thread.messages[i]!
@@ -525,10 +527,14 @@ export function openedByReviewerAgent(thread: Pick<ReviewThread, 'messages'>): s
  * The agents are talking to each other here, not to the human: a reviewer
  * agent's thread in which the last reviewer to speak was an agent. Once the
  * human writes in it, the next answer is to them, and the thread reads as any
- * thread of theirs until a reviewer agent speaks again.
+ * thread of theirs until a reviewer agent speaks again. On a pull request an
+ * answer may carry a suggested comment for the author: until the human adds
+ * or dismisses it, that answer is to them too.
  */
-export function betweenAgents(thread: Pick<ReviewThread, 'messages'>): boolean {
-  if (openedByReviewerAgent(thread) === null) return false
+export function betweenAgents(
+  thread: Pick<ReviewThread, 'messages' | 'state' | 'audience'>,
+): boolean {
+  if (openedByReviewerAgent(thread) === null || liveSuggestion(thread) !== null) return false
   const last = thread.messages.findLast((m) => m.author === 'reviewer')
   return last !== undefined && !isHumanMessage(last)
 }

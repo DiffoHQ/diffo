@@ -4,6 +4,7 @@ import { AGENT_PICKS_SET, type ReviewerRole } from '../../shared/roles.js'
 import { useReviewers } from '../actors.js'
 import { reviewerApi, useReviewerInvite, useReviewerRoles } from '../api.js'
 import { copyText } from '../clipboard.js'
+import { usePr } from '../prMode.js'
 import { Icon } from './Icon.js'
 import { Modal } from './Modal.js'
 
@@ -54,6 +55,9 @@ export function InviteReviewer({
   const client = useQueryClient()
   const { data, isLoading, error } = useReviewerRoles()
   const { roles: seated, starting = [] } = useReviewers()
+  // On a pull request your agent wrote none of the code: it answers a finding
+  // with a comment for the author, never with a fix.
+  const onPr = usePr() !== null
   /** Null until the reviewer touches a box: the default pick stands. */
   const [touched, setTouched] = useState<ReadonlySet<string> | null>(null)
   const [how, setHow] = useState<How>(agentAttached ? 'agent' : 'paste')
@@ -174,8 +178,9 @@ export function InviteReviewer({
   return (
     <Modal title="Add reviewer agents" className="rv-sheet" onClose={onClose} footer={footer}>
       <p className="cov-note">
-        A second AI reads the change and comments on it. Your agent answers, and you settle what the
-        two cannot.
+        {onPr
+          ? 'A second AI reads the pull request and comments on it, privately. Your agent checks each finding and drafts the comment for the author; you decide what posts.'
+          : 'A second AI reads the change and comments on it. Your agent answers, and you settle what the two cannot.'}
       </p>
       {suggested && (
         <div className="rv-suggested">
@@ -250,7 +255,9 @@ export function InviteReviewer({
               title="My agent starts them"
               sub={
                 agentAttached
-                  ? 'As sub-agents of the agent that wrote the change'
+                  ? onPr
+                    ? 'As sub-agents of your agent'
+                    : 'As sub-agents of the agent that wrote the change'
                   : 'No agent is connected to this review'
               }
               onPick={setHow}

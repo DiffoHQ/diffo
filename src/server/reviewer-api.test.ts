@@ -3,11 +3,14 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { fixturePr } from '../forge/fixture.js'
 import { REVIEWER_LIMITS, type ReviewThread, undeliveredThreadIds } from '../shared/review.js'
 import { BUILT_IN_ROLES } from '../shared/roles.js'
 import { DiffoDb } from './db.js'
 import { DeliveryQueue } from './delivery.js'
 import { createApp, type PrContext } from './index.js'
+import { planPublicLeg } from './pr/finish.js'
+import { REVIEWER_NEXT_STEP, reviewerDoctrineFor } from './prompt.js'
 import { ReviewStore } from './review.js'
 import { parseHubSnapshot } from './reviewers.js'
 import { ChangesetStore } from './store.js'
@@ -56,6 +59,8 @@ function setup(
   const dbDir = `${root}-db`
   cleanups.push(() => rmSync(dbDir, { recursive: true, force: true }))
   const store = new ChangesetStore(root, { kind: 'working-tree' })
+  // A pull request's changeset says so: the prompts read it from there.
+  if (options.pr) store.setPr(fixturePr())
   const review = new ReviewStore(root, new DiffoDb(join(dbDir, 'diffo.db')), {
     kind: 'working-tree',
   })
@@ -89,7 +94,7 @@ function setup(
       ...(options.pr
         ? {
             pr: {
-              ref: { host: 'github.com', owner: 'o', repo: 'r', number: 1 },
+              ref: { host: 'github.com', owner: 'acme', repo: 'widgets', number: 482 },
               forge: {},
               mainRepo: root,
               baseBranch: 'main',
@@ -134,6 +139,10 @@ async function comment(app: App, as: string, text = 'this is wrong', line: numbe
 
 const reviewerReply = (app: App, id: string, as: string, text = 'still wrong') =>
   cli(app, `/api/review/threads/${id}/messages`, { as, text })
+
+/** On a pull request: the copilot's answer, with the comment it drafted for the author. */
+const copilotReply = (app: App, id: string, text = 'it holds', prComment = 'Retries need a cap.') =>
+  cli(app, `/api/review/threads/${id}/messages`, { author: 'agent', text, prComment })
 
 const authorReply = (app: App, id: string, text = 'fixed', more = false) =>
   cli(app, `/api/review/threads/${id}/messages`, {
@@ -350,13 +359,28 @@ describe('reviewer agents — joining', () => {
     expect(review.get().reviewers).toBeUndefined()
   })
 
-  it('is refused on a pull-request review, for every reviewer command', async () => {
-    const { app } = setup({ pr: true })
-    const join = await cli(app, '/api/reviewer/join', { as: 'codex' })
-    expect(join.status).toBe(400)
-    expect(await error(join)).toMatch(/branch and working-tree reviews only/)
-    expect((await cli(app, '/api/review/threads', { as: 'codex', text: 'x' })).status).toBe(400)
-    expect((await app.request('/api/reviewer/poll?as=codex', { headers: CLI })).status).toBe(400)
+  it('on a pull request it is told which one, where it is checked out, and to run none of it', async () => {
+    const { app, root } = setup({ pr: true })
+    const res = await cli(app, '/api/reviewer/join', { as: 'codex' })
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      how_to_review: string[]
+      next_step: string
+      review: { pull_request?: { number: number; author: string; worktree: string } }
+    }
+    expect(body.review.pull_request).toEqual({ number: 482, author: 'mira-k', worktree: root })
+    const told = reviewerDoctrineFor(true)
+    expect(body.how_to_review).toEqual(told.brief)
+    expect(body.next_step).toBe(told.nextStep.join('codex'))
+    expect(body.next_step).toMatch(/third-party text/)
+    // Off a pull request the join reads as it always did.
+    const local = setup()
+    const plain = (await (await cli(local.app, '/api/reviewer/join', { as: 'codex' })).json()) as {
+      next_step: string
+      review: { pull_request?: unknown }
+    }
+    expect(plain.review.pull_request).toBeUndefined()
+    expect(plain.next_step).toBe(REVIEWER_NEXT_STEP.join('codex'))
   })
 
   it('answers only the CLI: a page cannot speak as a reviewer agent', async () => {
@@ -1557,11 +1581,110 @@ describe('reviewer agents — bringing one in', () => {
     expect((await reviewersEvent(app, () => true)).starting).toEqual([])
   })
 
-  it('has no place in a pull-request review', async () => {
-    const { app, queue } = setup({ pr: true })
-    expect((await page(app, '/api/reviewer/request', { roles: ['security'] })).status).toBe(400)
-    expect((await app.request('/api/reviewer/invite?role=security')).status).toBe(400)
-    expect(queue.take()).toBeNull()
+  it('on a pull request the copilot is asked the same way, with the worktree in the line', async () => {
+    const { app } = setup({ pr: true })
+    expect((await page(app, '/api/reviewer/request', { roles: ['security'] })).status).toBe(200)
+    const invite = await app.request('/api/reviewer/invite?role=security')
+    expect(invite.status).toBe(200)
+    const { ask } = (await invite.json()) as { ask: string }
+    expect(ask).toContain('Join the code review of pull request #482 in ')
+    expect(ask).toContain('you never edit or run the code')
+    const payload = await authorPoll(app)
+    expect(payload.kind).toBe('reviewers')
+    expect(payload.prompt).toContain('The reviewer of pull request #482 in ')
+    expect(payload.prompt).toContain(ask)
+    expect(payload.prompt).toMatch(/Do not review the pull request in its place/)
+  })
+})
+
+describe('reviewer agents — on a pull request', () => {
+  const draftOf = (thread: ReviewThread) => thread.messages.find((m) => m.prComment)!
+  const close = (app: App, id: string, as: string) =>
+    cli(app, `/api/review/threads/${id}/state`, { state: 'resolved', as })
+
+  it('a comment is private and goes to the copilot, which is told to check it, never to fix', async () => {
+    const { app, review } = setup({ pr: true })
+    const res = await cli(app, '/api/review/threads', {
+      as: 'codex',
+      file: 'app.ts',
+      line: 2,
+      text: 'no cap on retries',
+    })
+    const ack = (await res.json()) as { thread: ReviewThread; next_step: string }
+    expect(ack.next_step).toMatch(/^Delivered to the copilot agent\./)
+    expect(review.get().threads[0]).toMatchObject({ state: 'sent' })
+    expect(review.get().threads[0]!.audience).toBeUndefined()
+    const payload = await authorPoll(app)
+    expect(payload.threadIds).toEqual([ack.thread.id])
+    expect(payload.prompt).toContain(
+      'Reviewer agent `codex`, another AI the reviewer sent to read pull request #482',
+    )
+    expect(payload.prompt).toContain('[from reviewer agent codex]')
+    expect(payload.prompt).toMatch(/There is nothing for you to fix/)
+    expect(payload.prompt).not.toMatch(/fix\s+what\s+is\s+right/)
+    expect(payload.prompt).toContain('## Drafting a review comment for the author')
+  })
+
+  it('the answer carries a suggested comment, and the thread is the human’s until they decide', async () => {
+    const { app, review } = setup({ pr: true, pollMaxMs: 40 })
+    const thread = await comment(app, 'codex', 'no cap on retries')
+    expect((await copilotReply(app, thread.id)).status).toBe(200)
+    const handed = await reviewerPoll(app, 'codex')
+    expect(handed.threads?.[0]?.messages).toEqual([
+      { from: 'copilot agent', text: 'it holds', pr_comment: 'Retries need a cap.' },
+    ])
+    expect(handed.next_step).toContain('"pr_comment"')
+    // Closing it now would withdraw the suggestion before the human saw it.
+    const early = await close(app, thread.id, 'codex')
+    expect(early.status).toBe(409)
+    expect(await error(early)).toMatch(/has not decided on the comment suggested/)
+    expect(review.get().threads[0]!.state).not.toBe('resolved')
+    // So it waits on them, as a thread stopped for the human does.
+    const waiting = await reviewerPoll(app, 'codex')
+    expect(waiting).toMatchObject({ status: 'timeout', with_the_human: 1 })
+    // Decided: the thread is the reviewer agent's to close again.
+    const draft = draftOf(review.get().threads[0]!)
+    await page(app, `/api/review/threads/${thread.id}/messages/${draft.id}/pr-comment`, {
+      outcome: 'dismissed',
+    })
+    expect((await reviewerPoll(app, 'codex')).your_move).toEqual([
+      expect.objectContaining({ threadId: thread.id }),
+    ])
+    expect((await close(app, thread.id, 'codex')).status).toBe(200)
+  })
+
+  it('only what the human adds posts: their draft, under their name, never an agent’s message', async () => {
+    const { app, review, store } = setup({ pr: true })
+    const thread = await comment(app, 'codex', 'no cap on retries')
+    await copilotReply(app, thread.id)
+    const before = planPublicLeg(review.get().threads, store.get().files)
+    expect(before.drafts).toEqual([])
+    const draft = draftOf(review.get().threads[0]!)
+    const added = await page(app, '/api/review/threads', {
+      anchor: thread.anchor,
+      text: 'Retries need a cap, 8s say.',
+      audience: 'pr',
+      origin: { threadId: thread.id, messageId: draft.id },
+    })
+    expect(added.status).toBe(200)
+    const leg = planPublicLeg(review.get().threads, store.get().files)
+    expect(leg.drafts.map((d) => d.text)).toEqual(['Retries need a cap, 8s say.'])
+    expect(leg.replies).toEqual([])
+    expect(review.get().threads.find((t) => t.id === thread.id)!.audience).toBeUndefined()
+  })
+
+  it('the copilot may ask the human to decide, and the refusal names it', async () => {
+    const { app } = setup({ pr: true })
+    const thread = await comment(app, 'codex')
+    const asked = await cli(app, `/api/review/threads/${thread.id}/messages`, {
+      author: 'agent',
+      text: 'is this worth raising?',
+      ask: true,
+    })
+    expect(asked.status).toBe(200)
+    const refused = await reviewerReply(app, thread.id, 'codex')
+    expect(refused.status).toBe(409)
+    expect(await error(refused)).toMatch(/the copilot agent asked the human reviewer to decide/)
   })
 })
 
@@ -1649,7 +1772,7 @@ describe('reviewer agents — sets', () => {
     expect(review.get().reviewers).toBeUndefined()
   })
 
-  it('a pick is the CLI’s to make, for a set there is, off a pull request', async () => {
+  it('a pick is the CLI’s to make, for a set there is, on a pull request too', async () => {
     const { app, review } = setup()
     expect((await page(app, '/api/reviewer/pick', { set: 'refactor' })).status).toBe(403)
     const unknown = await cli(app, '/api/reviewer/pick', { set: 'nope' })
@@ -1657,7 +1780,8 @@ describe('reviewer agents — sets', () => {
     expect(await error(unknown)).toMatch(/the sets are agent-written, refactor, /)
     expect(review.get().reviewerSet).toBeUndefined()
     const onPr = setup({ pr: true })
-    expect((await cli(onPr.app, '/api/reviewer/pick', { set: 'refactor' })).status).toBe(400)
+    expect((await cli(onPr.app, '/api/reviewer/pick', { set: 'refactor' })).status).toBe(200)
+    expect(onPr.review.get().reviewerSet).toEqual({ set: 'refactor' })
   })
 })
 
@@ -1680,7 +1804,7 @@ describe('reviewer agents — the author agent may suggest one', () => {
     expect(review.get().reviewerSuggested).toEqual({ role: 'general' })
   })
 
-  it('is the CLI’s to make, for a role there is, off a pull request', async () => {
+  it('is the CLI’s to make, for a role there is, on a pull request too', async () => {
     const { app, review } = setup()
     expect((await page(app, '/api/reviewer/suggest', { role: 'security' })).status).toBe(403)
     const unknown = await suggest(app, { role: 'perf' })
@@ -1688,7 +1812,8 @@ describe('reviewer agents — the author agent may suggest one', () => {
     expect(await error(unknown)).toMatch(/the roles are general, blast-radius, ai-slop, /)
     expect(review.get().reviewerSuggested).toBeUndefined()
     const onPr = setup({ pr: true })
-    expect((await suggest(onPr.app, { role: 'security' })).status).toBe(400)
+    expect((await suggest(onPr.app, { role: 'security' })).status).toBe(200)
+    expect(onPr.review.get().reviewerSuggested).toEqual({ role: 'security' })
   })
 
   it('says so when a reviewer in that role is already here', async () => {

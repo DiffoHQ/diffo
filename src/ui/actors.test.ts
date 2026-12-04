@@ -133,6 +133,21 @@ describe('reviewer status', () => {
     expect(needsYouBy([thread({})]).get('a')).toBeUndefined()
   })
 
+  it('on a pull request a suggested comment nobody decided on needs them too', () => {
+    const answered = (prComment: Record<string, unknown>) =>
+      ({
+        id: 'x',
+        state: 'sent',
+        messages: [
+          { id: 'm', author: 'reviewer', by: 'a', text: 't', at },
+          { id: 'n', author: 'agent', text: 'it holds', at, prComment },
+        ],
+      }) as unknown as Parameters<typeof needsYouBy>[0][number]
+    expect(needsYouBy([answered({ text: 'This leaks.' })]).get('a')).toBe(1)
+    const dismissed = { text: 'This leaks.', outcome: { kind: 'dismissed', at } }
+    expect(needsYouBy([answered(dismissed)]).get('a')).toBeUndefined()
+  })
+
   it('one asked for in a role it already has is a new row: the finished one stays finished', () => {
     const rows = reviewerRows(
       base({

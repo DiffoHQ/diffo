@@ -49,7 +49,6 @@ import {
   POLL_NOW_FOREGROUND,
   POLL_STANCE,
   prOpenNote,
-  REVIEWER_NEXT_STEP,
   REVIEWER_POLL_STANCE,
   reviewerSetNudge,
   sharedLayersNote,
@@ -761,7 +760,7 @@ if (command.kind === 'join') {
   const verdict = record ? assessRunningServer(health, repoPath, VERSION) : 'foreign'
   if (!record || verdict === 'foreign') {
     fail(
-      'no review is running for this repo, so there is nothing to join. The author agent or the user opens one with `diffo`; then run `diffo join` again',
+      'no review is running for this repo, so there is nothing to join. The agent the user works with, or the user, opens one with `diffo`; then run `diffo join` again',
     )
   }
   if (verdict === 'replace') {
@@ -774,15 +773,10 @@ if (command.kind === 'join') {
     ...(command.role !== undefined ? { role: command.role } : {}),
   })
   if (status !== 200) fail(`join refused: ${refusal(body, `the server answered ${status}`)}`)
-  const seat = body as { as: string } & Record<string, unknown>
-  console.log(
-    JSON.stringify({
-      ...seat,
-      url: reviewUrl(record.port),
-      // The name the review gave back: a fresh one from the pool unless --as.
-      next_step: REVIEWER_NEXT_STEP.join(seat.as),
-    }),
-  )
+  // The server writes a reviewer agent's next step: what it is told depends
+  // on the review it joined (a pull request has rules of its own).
+  const { next_step, ...seat } = body as { as: string; next_step: string } & Record<string, unknown>
+  console.log(JSON.stringify({ ...seat, url: reviewUrl(record.port), next_step }))
   process.exit(0)
 }
 
@@ -903,7 +897,7 @@ if (command.kind === 'resolve') {
       ok: true,
       threadId: command.threadId,
       state: 'resolved',
-      next_step: REVIEWER_NEXT_STEP.resolve(command.as),
+      next_step: (body as { next_step: string }).next_step,
     }),
   )
   process.exit(0)
@@ -1011,7 +1005,7 @@ if (command.kind === 'reply') {
     )
     if (status === 404) fail(`no thread with id '${command.threadId}'`)
     if (status !== 200) fail(`reply refused: ${refusal(body, `the server answered ${status}`)}`)
-    const { thread, roundsLeft } = body as { thread: { id: string }; roundsLeft: number }
+    const { thread, next_step } = body as { thread: { id: string }; next_step: string }
     console.log(
       JSON.stringify({
         ok: true,
@@ -1019,9 +1013,7 @@ if (command.kind === 'reply') {
         as: command.as,
         ...(command.ask ? { asked: true } : {}),
         ...art,
-        next_step: command.ask
-          ? REVIEWER_NEXT_STEP.asked(command.as)
-          : REVIEWER_NEXT_STEP.reply(command.as, roundsLeft),
+        next_step,
       }),
     )
     process.exit(0)
@@ -1083,9 +1075,10 @@ if (command.kind === 'comment') {
       text: message,
     })
     if (status !== 200) fail(`comment refused: ${refusal(body, `the server answered ${status}`)}`)
-    const { thread, anchored } = body as {
+    const { thread, anchored, next_step } = body as {
       thread: { id: string }
       anchored: 'hunk' | 'file' | 'changeset'
+      next_step: string
     }
     // Where it landed, when that is not where it was aimed: a line outside the
     // diff falls back to its file, a file outside the changeset to the change.
@@ -1104,7 +1097,7 @@ if (command.kind === 'comment') {
             }
           : {}),
         ...art,
-        next_step: REVIEWER_NEXT_STEP.comment(command.as),
+        next_step,
       }),
     )
     process.exit(0)
@@ -1628,9 +1621,7 @@ async function printAgentNextStep(port: number, pr?: PrInfo): Promise<void> {
     const layers = review ? layersNudge(review, D, presets) : null
     if (layers) console.log(`also: ${layers}`)
   }
-  // Not on a pull request: reviewer agents join branch and working-tree
-  // reviews only.
-  if (review && !pr) {
+  if (review) {
     const offer = review.reviewerSet ? null : await reviewerSetOffer(port)
     const sets = offer ? reviewerSetNudge(review, offer.sets, offer.agentPicks) : null
     if (sets) console.log(`also: ${sets}`)

@@ -154,16 +154,16 @@ import {
   type OwedEntry,
   owedEntry,
   type PromptContext,
-  REVIEWER_BRIEF,
-  REVIEWER_NEXT_STEP,
   reminderStep,
   reviewerCommands,
+  reviewerDoctrineFor,
   reviewerSetNudge,
   specLine,
   timeoutMessage,
 } from './prompt.js'
 import { parseAnchor, ReviewStore } from './review.js'
 import {
+  attachedAgentName,
   parseHubSnapshot,
   parseProgress,
   parseReviewerMessage,
@@ -421,8 +421,14 @@ export function createApp(
   const roleStore = ctx.uiSettings ? new RoleStore(ctx.uiSettings) : null
   const customRoles = (): ReviewerRole[] => roleStore?.roles() ?? []
   const customSets = (): ReviewerSet[] => roleStore?.sets() ?? []
-  const NO_REVIEWERS_ON_PR =
-    'reviewer agents join branch and working-tree reviews only; this review is of a pull request'
+  // What a reviewer agent is told depends on who answers it: the author
+  // agent, or on a pull request the human's copilot (`reviewerDoctrineFor`).
+  const onPr = ctx.pr !== undefined
+  const told = reviewerDoctrineFor(onPr)
+  /** The line that brings a reviewer agent in: on a pull request it names it,
+   * and the directory is the worktree it is checked out in. */
+  const reviewerAsk = (role: ReviewerRole): string =>
+    buildReviewerAsk(resolve(ctx.root), homedir(), role, undefined, store?.get().pr?.number ?? null)
 
   /** A request only the CLI can make: a custom header a web page cannot send
    * without a preflight the Origin guard refuses (see the poll route). */
@@ -435,8 +441,8 @@ export function createApp(
     `the human removed reviewer agent "${name}" from this review. Stop here: do not comment, reply or poll again, and tell the user you were removed`
 
   /**
-   * The door every reviewer-agent request comes through: the CLI's header, a
-   * review that takes reviewer agents, a name that passes. A name that gets in
+   * The door every reviewer-agent request comes through: the CLI's header and
+   * a name that passes. A name that gets in
    * has a seat from then on, so `comment --as` without a `join` still shows the
    * reviewer in the review, and it reads as here for a while.
    */
@@ -451,7 +457,6 @@ export function createApp(
     if (!fromCli(c)) {
       return c.json({ error: 'reviewer agents reach the review through the diffo CLI' }, 403)
     }
-    if (ctx.pr) return c.json({ error: NO_REVIEWERS_ON_PR }, 400)
     const parsed = parseReviewerName(raw)
     if (!parsed.ok) return c.json({ error: parsed.error }, 400)
     if (hub.isRemoved(parsed.name) || hub.isStopped(parsed.name)) {
@@ -495,11 +500,11 @@ export function createApp(
   })
 
   /** Why an agent may not write in a thread that ran out of rounds. */
-  const STOPPED = `this thread reached ${REVIEWER_LIMITS.rounds} rounds between the reviewer agent and the author agent, so it stopped and waits for the human reviewer: no agent may write in it until they reply or resolve it`
+  const STOPPED = `this thread reached ${REVIEWER_LIMITS.rounds} rounds between the reviewer agent and the ${attachedAgentName(onPr)}, so it stopped and waits for the human reviewer: no agent may write in it until they reply or resolve it`
   /** Why a stopped thread is the human's: an agent asked them, or the rounds ran out. */
   const stoppedWhy = (thread: ReviewThread): string =>
     askedBy(thread)
-      ? `the ${askedBy(thread) === 'author' ? 'author agent' : 'reviewer agent'} asked the human reviewer to decide this thread, so it waits for them: no agent may write in it until they reply or resolve it`
+      ? `the ${askedBy(thread) === 'author' ? attachedAgentName(onPr) : 'reviewer agent'} asked the human reviewer to decide this thread, so it waits for them: no agent may write in it until they reply or resolve it`
       : STOPPED
 
   app.get('/api/health', (c) =>
@@ -836,7 +841,12 @@ export function createApp(
       const thread = review.send(created.id) ?? created
       const delivered = deliverThreads([thread.id])
       hub.log(who.name, 'commented', `commented on ${describeAnchor(thread.anchor)}`, thread.id)
-      return c.json({ thread, delivered, anchored: anchor.kind })
+      return c.json({
+        thread,
+        delivered,
+        anchored: anchor.kind,
+        next_step: told.nextStep.comment(who.name),
+      })
     }
     // The agent speaks in file/line coordinates, not anchors: it has no hunk ids,
     // and the ladder below turns "this file, this line" into the best live anchor.
@@ -1459,14 +1469,21 @@ export function createApp(
       if (body?.ask === true) {
         const asked = review.askHuman(id, 'reviewer') ?? thread
         hub.log(who.name, 'asked', `asked you to decide on ${describeAnchor(thread.anchor)}`, id)
-        return c.json({ thread: asked, delivered: false, asked: true })
+        return c.json({
+          thread: asked,
+          delivered: false,
+          asked: true,
+          next_step: told.nextStep.asked(who.name),
+        })
       }
       const delivered = deliverThreads([id])
       hub.log(who.name, 'replied', `replied on ${describeAnchor(thread.anchor)}`, id)
+      const roundsLeft = REVIEWER_LIMITS.rounds - roundsOf(thread) - 1
       return c.json({
         thread,
         delivered,
-        roundsLeft: REVIEWER_LIMITS.rounds - roundsOf(thread) - 1,
+        roundsLeft,
+        next_step: told.nextStep.reply(who.name, roundsLeft),
       })
     }
     if (body?.author === 'agent') {
@@ -1634,14 +1651,27 @@ export function createApp(
         const opener = mine.messages[0]
         return c.json(
           {
-            error: `reviewer agent "${who.name}" did not open this thread (the ${opener ? voiceOf(opener) : 'human reviewer'} did), and a reviewer agent closes only threads it opened`,
+            error: `reviewer agent "${who.name}" did not open this thread (the ${opener ? voiceOf(opener, onPr) : 'human reviewer'} did), and a reviewer agent closes only threads it opened`,
           },
           403,
         )
       }
-      if (mine.state === 'resolved') return c.json({ thread: mine })
+      const closed = (thread: ReviewThread) =>
+        c.json({ thread, next_step: told.nextStep.resolve(who.name) })
+      if (mine.state === 'resolved') return closed(mine)
       if (mine.needsYou) {
         return c.json({ error: `${stoppedWhy(mine)}; closing it is theirs too now` }, 409)
+      }
+      // On a pull request the answer may carry the comment the human would
+      // leave the author, shown only while the thread is open: closing it
+      // would take the suggestion away before they chose.
+      if (liveSuggestion(mine)) {
+        return c.json(
+          {
+            error: `the human has not decided on the comment suggested for the pull request in this thread, and closing it would withdraw it; leave it open, and run \`poll --as ${who.name}\`: it says when they have`,
+          },
+          409,
+        )
       }
       // Reopened by the human: closing it again is not the reviewer's answer
       // to give before they have said why.
@@ -1659,7 +1689,7 @@ export function createApp(
       if (thread) {
         hub.log(who.name, 'closed', `closed its thread on ${describeAnchor(thread.anchor)}`, id)
       }
-      return thread ? c.json({ thread }) : c.json({ error: 'no such thread' }, 404)
+      return thread ? closed(thread) : c.json({ error: 'no such thread' }, 404)
     }
     const current = review.get().threads.find((t) => t.id === id)
     if (!current) return c.json({ error: 'no such thread' }, 404)
@@ -2027,13 +2057,11 @@ export function createApp(
           { repo: repoInfo(), changeset: store?.get() ?? null },
           // Clearing dropped the round's pick, so the fresh round asks again,
           // as the open does.
-          ctx.pr
-            ? null
-            : reviewerSetNudge(
-                review?.get() ?? {},
-                allSets(customSets()),
-                (roleStore?.setDefault() ?? AGENT_PICKS_SET) === AGENT_PICKS_SET,
-              ),
+          reviewerSetNudge(
+            review?.get() ?? {},
+            allSets(customSets()),
+            (roleStore?.setDefault() ?? AGENT_PICKS_SET) === AGENT_PICKS_SET,
+          ),
         ),
       }
     }
@@ -2056,7 +2084,7 @@ export function createApp(
       // one stands in, so the ask is never dropped on the floor.
       const asks = snapshot.roles.map((id) => {
         const role = findRole(roles, id) ?? findRole(roles, DEFAULT_ROLE)!
-        return { role, ask: buildReviewerAsk(resolve(ctx.root), homedir(), role) }
+        return { role, ask: reviewerAsk(role) }
       })
       return {
         status: 'feedback' as const,
@@ -2328,10 +2356,9 @@ export function createApp(
     })
   })
 
-  /** The role a request names, or the refusal: reviewer agents are not
-   * for pull-request reviews, and a role has to be one the reviewer has. */
+  /** The role a request names, or the refusal: a role has to be one the
+   * reviewer has. */
   const roleAsked = (c: Context, raw: unknown): ReviewerRole | Response => {
-    if (ctx.pr) return c.json({ error: NO_REVIEWERS_ON_PR }, 400)
     const id = typeof raw === 'string' && raw !== '' ? raw : DEFAULT_ROLE
     const roles = customRoles()
     return (
@@ -2408,10 +2435,21 @@ export function createApp(
       as: who.name,
       rejoined: seats.has(who.name),
       role: { id: role.id, name: role.name, focus: role.focus },
-      how_to_review: REVIEWER_BRIEF,
+      how_to_review: told.brief,
       review: {
         repo: repoInfo().name,
         branch: repoInfo().branch,
+        // Someone else's change, checked out for the review: which one, and
+        // the one place its code is read.
+        ...(changeset?.pr
+          ? {
+              pull_request: {
+                number: changeset.pr.number,
+                author: changeset.pr.author.login,
+                worktree: resolve(ctx.root),
+              },
+            }
+          : {}),
         under_review: changeset ? specLine(changeset) : null,
         // The same diff the human reads in the browser, through Diffo, so the
         // page can say which files each reviewer read (`diffo diff`).
@@ -2430,7 +2468,7 @@ export function createApp(
         return {
           threadId: t.id,
           where: describeAnchor(t.anchor),
-          by: first?.by === who.name ? 'you' : first ? voiceOf(first) : 'human reviewer',
+          by: first?.by === who.name ? 'you' : first ? voiceOf(first, onPr) : 'human reviewer',
           state: t.needsYou ? 'needs the human' : t.state,
           text: (first?.text ?? '').split('\n')[0]!.slice(0, 160),
         }
@@ -2439,6 +2477,7 @@ export function createApp(
         ? { more_threads: threads.length - JOIN_THREAD_CAP }
         : {}),
       limits: { rounds_per_thread: REVIEWER_LIMITS.rounds },
+      next_step: told.nextStep.join(who.name),
     })
   })
 
@@ -2492,7 +2531,6 @@ export function createApp(
   app.post('/api/reviewer/pick', async (c) => {
     if (!review) return c.json({ error: 'review unavailable' }, 503)
     if (!fromCli(c)) return c.json({ error: 'a set is picked through the diffo CLI' }, 403)
-    if (ctx.pr) return c.json({ error: NO_REVIEWERS_ON_PR }, 400)
     const body = await c.req.json().catch(() => null)
     const sets = allSets(customSets())
     const set = typeof body?.set === 'string' ? sets.find((s) => s.id === body.set) : undefined
@@ -2628,7 +2666,7 @@ export function createApp(
   app.get('/api/reviewer/invite', (c) => {
     const role = roleAsked(c, c.req.query('role'))
     if (role instanceof Response) return role
-    return c.json({ role: role.id, ask: buildReviewerAsk(resolve(ctx.root), homedir(), role) })
+    return c.json({ role: role.id, ask: reviewerAsk(role) })
   })
 
   /** Whether the roles asked for are exactly a set, for the one usage event:
@@ -2702,7 +2740,7 @@ export function createApp(
     return c.json({
       ok: true,
       messages: handed,
-      next_step: REVIEWER_NEXT_STEP.message(who.name),
+      next_step: told.nextStep.message(who.name),
     })
   })
 
@@ -2770,7 +2808,7 @@ export function createApp(
     const who = reviewerAt(c, body?.as)
     if (who instanceof Response) return who
     hub.say(who.name, text)
-    return c.json({ ok: true, next_step: REVIEWER_NEXT_STEP.chat(who.name) })
+    return c.json({ ok: true, next_step: told.nextStep.chat(who.name) })
   })
 
   // The human writes to one reviewer agent: to steer it, ask it something, or
@@ -2946,7 +2984,7 @@ export function createApp(
             )
             return
           }
-          const inbox = reviewerInbox(inboxOf.get().threads, name)
+          const inbox = reviewerInbox(inboxOf.get().threads, name, onPr)
           // The human's own words come first: they may change what it does next.
           const notes = [...hub.unread(name)]
           if (notes.length > 0) {
@@ -2957,7 +2995,7 @@ export function createApp(
                 from: 'human reviewer',
                 messages: notes,
                 still_waiting: inbox.counts.waiting,
-                next_step: REVIEWER_NEXT_STEP.message(name),
+                next_step: told.nextStep.message(name),
               }),
             )
             if (aborted) return
@@ -2980,7 +3018,7 @@ export function createApp(
                 threads: inbox.threads,
                 ...(inbox.needsHuman.length > 0 ? { needs_human: inbox.needsHuman } : {}),
                 still_waiting: inbox.counts.waiting,
-                next_step: REVIEWER_NEXT_STEP.poll(name),
+                next_step: told.nextStep.poll(name),
               }),
             )
             // Hono's stream swallows write errors: a client that vanished
@@ -3018,7 +3056,7 @@ export function createApp(
                 opened === 0
                   ? 'has raised nothing yet'
                   : inbox.yourMove.length === 0 && counts.unanswered > 0
-                    ? 'got no answer from the author agent'
+                    ? `got no answer from the ${attachedAgentName(onPr)}`
                     : 'has answers to reply to or close',
               )
             }
@@ -3032,12 +3070,12 @@ export function createApp(
                 ...(inbox.yourMove.length > 0 ? { your_move: inbox.yourMove } : {}),
                 next_step:
                   opened === 0
-                    ? REVIEWER_NEXT_STEP.idleNone(name)
+                    ? told.nextStep.idleNone(name)
                     : inbox.yourMove.length > 0
-                      ? REVIEWER_NEXT_STEP.idleYourMove(name)
+                      ? told.nextStep.idleYourMove(name)
                       : counts.unanswered > 0
-                        ? REVIEWER_NEXT_STEP.idleUnanswered(name, counts.unanswered)
-                        : REVIEWER_NEXT_STEP.idle(name),
+                        ? told.nextStep.idleUnanswered(name, counts.unanswered)
+                        : told.nextStep.idle(name),
               }),
             )
             return
@@ -3061,8 +3099,8 @@ export function createApp(
                 ...(counts.human > 0 ? { with_the_human: counts.human } : {}),
                 next_step:
                   counts.waiting === 0 && counts.human > 0
-                    ? REVIEWER_NEXT_STEP.timeoutHuman(name)
-                    : REVIEWER_NEXT_STEP.timeout(name),
+                    ? told.nextStep.timeoutHuman(name)
+                    : told.nextStep.timeout(name),
               }),
             )
             return

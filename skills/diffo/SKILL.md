@@ -73,7 +73,7 @@ details travel with the CLI itself. Three steps:
    several open reviews apart: two or three words naming what the change IS, not what you did to it — about 20 characters, because that is all a browser tab shows ("tab titles", "flaky upload retries").
    Every later poll is a plain `npx -y @diffohq/diffo poll`.
 
-**Sent to review another agent's change, in a review that is already open?**
+**Sent to review a change, in a review that is already open?**
 You are a reviewer agent, not the author: skip the steps above, run
 `npx -y @diffohq/diffo help reviewer`, and start with `npx -y @diffohq/diffo join --role <id>`
 (`general` when you were given no role; Diffo names you).

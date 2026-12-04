@@ -297,6 +297,27 @@ describe("the agent's suggested PR comment inside a private thread", () => {
     )
   })
 
+  it("works the same in a reviewer agent's thread: the finding is its, the comment is yours to add", () => {
+    const fromJuno = suggested()
+    fromJuno.messages[0] = { ...fromJuno.messages[0]!, by: 'juno' }
+    const acts = actions({ dismissPrComment: vi.fn(async () => ({})) })
+    const { container } = render(onPr(<ThreadList threads={[fromJuno]} actions={acts} />))
+    const block = screen.getByTestId('pr-suggestion')
+    expect(block.textContent).toContain('Late completions reset the streak here.')
+    expect(container.querySelector('.thread-badge-pr')!.textContent).toContain(
+      'suggests a PR comment',
+    )
+    // Yours to decide, so it never reads as the two agents still talking.
+    expect(container.textContent).not.toContain('With juno')
+    fireEvent.click(within(block).getByRole('button', { name: /^Add as PR comment draft$/ }))
+    expect(acts.create).toHaveBeenCalledWith(
+      fromJuno.anchor,
+      expect.stringContaining('Late completions reset the streak here.'),
+      undefined,
+      { audience: 'pr', origin: { threadId: 't1', messageId: 'm2' } },
+    )
+  })
+
   it('the head note opens the voice when the review offers it, and stays a plain note otherwise', () => {
     const editVoice = vi.fn()
     render(onPr(<ThreadList threads={[suggested()]} actions={actions({ editVoice })} />))
