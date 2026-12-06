@@ -1,6 +1,7 @@
 import { stripArtifacts } from '../shared/artifacts.js'
 import {
   describeAnchor,
+  draftedForHuman,
   isHumanMessage,
   openedByReviewerAgent,
   parseReviewerChat,
@@ -240,9 +241,17 @@ export function parseProgress(value: unknown): string | null {
   return text === '' ? null : text
 }
 
-/** Who wrote a message, in the words a prompt or a payload uses. */
-export function voiceOf(message: Pick<ReviewMessage, 'author' | 'by'>): string {
-  if (message.author === 'agent') return 'author agent'
+/**
+ * What the agent attached to the review is called where two kinds of agent
+ * speak. It wrote the change under review, or, on a pull request, it is the
+ * human's copilot on a change neither it nor a reviewer agent wrote.
+ */
+export const attachedAgentName = (pr: boolean): string => (pr ? 'copilot agent' : 'author agent')
+
+/** Who wrote a message, in the words a prompt or a payload uses. `pr`: the
+ * review is of a pull request. */
+export function voiceOf(message: Pick<ReviewMessage, 'author' | 'by'>, pr = false): string {
+  if (message.author === 'agent') return attachedAgentName(pr)
   if (message.author === 'github') return 'github'
   return isHumanMessage(message) ? 'human reviewer' : `reviewer agent ${message.by}`
 }
@@ -260,6 +269,10 @@ type Standing =
   | { kind: 'yours' }
   /** Stopped for the human (rounds cap or --ask), and already announced. */
   | { kind: 'human' }
+  /** On a pull request: the copilot agent drafted a comment for the author
+   * from its finding, so the thread is the human's and it is done with it.
+   * `unseen` is that answer while it has not been told. */
+  | { kind: 'drafted'; unseen: ReviewMessage[] }
   /** The author agent's batch closed without an answer. */
   | { kind: 'unanswered' }
   | { kind: 'resolved' }
@@ -271,6 +284,9 @@ function standingOf(thread: ReviewThread, name: string): Standing {
     (m) => m.by !== name && (seen === null || Date.parse(m.at) > seen),
   )
   if (thread.needsYou) return unseen.length > 0 ? { kind: 'stopped', unseen } : { kind: 'human' }
+  // The finding held and became a comment the human may leave the author: the
+  // reviewer agent hears so once, and waits on nothing here after that.
+  if (draftedForHuman(thread)) return { kind: 'drafted', unseen }
   // A reply the human is still holding is not theirs to the agents yet, and
   // neither is a thread they reopened and have not sent again. Their words
   // are on the way, so the reviewer waits for them: unlike a thread stopped at
@@ -316,7 +332,16 @@ export interface InboxThread {
   rounds_left: number
   /** The reviewer agent's own last words here, clipped: what the answer answers. */
   you_said: string
-  messages: { from: string; text: string }[]
+  messages: InboxMessage[]
+}
+
+/** One message a reviewer agent is handed. `pr_comment`, on a pull request:
+ * the review comment the copilot agent drafted with it, for the human to leave
+ * the author. */
+export interface InboxMessage {
+  from: string
+  text: string
+  pr_comment?: string
 }
 
 export interface ReviewerInbox {
@@ -325,7 +350,10 @@ export interface ReviewerInbox {
   /** Threads that just stopped for the human (the rounds cap, or an agent
    * asked them), announced once, with the words it had not read yet: the
    * human's answer, later, comes after these and must not skip them. */
-  needsHuman: { threadId: string; where: string; messages: { from: string; text: string }[] }[]
+  needsHuman: { threadId: string; where: string; messages: InboxMessage[] }[]
+  /** On a pull request: threads whose finding the copilot agent drafted into
+   * a comment for the human, announced once. They are the human's now. */
+  drafted: { threadId: string; where: string; messages: InboxMessage[] }[]
   /** Answered already, and neither replied to nor closed: its move. */
   yourMove: { threadId: string; where: string }[]
   /** What this inbox hands over, and through which message of each thread:
@@ -346,20 +374,34 @@ export interface ReviewerInbox {
     human: number
     /** The author agent moved on without answering. */
     unanswered: number
+    /** Drafted into a comment for the human (`drafted`): settled for it. */
+    drafted: number
     resolved: number
   }
 }
 
-/** The inbox of the reviewer agent `name`, from the review as it stands. */
-export function reviewerInbox(threads: readonly ReviewThread[], name: string): ReviewerInbox {
+/** The inbox of the reviewer agent `name`, from the review as it stands.
+ * `pr`: the review is of a pull request, where the copilot agent answers. */
+export function reviewerInbox(
+  threads: readonly ReviewThread[],
+  name: string,
+  pr = false,
+): ReviewerInbox {
+  // An artifact's HTML is for the page, not for another agent's context.
+  const handedOver = (m: ReviewMessage): InboxMessage => ({
+    from: voiceOf(m, pr),
+    text: stripArtifacts(m.text),
+    ...(m.prComment ? { pr_comment: m.prComment.text } : {}),
+  })
   const inbox: ReviewerInbox = {
     threads: [],
     needsHuman: [],
+    drafted: [],
     yourMove: [],
     handed: [],
     opened: 0,
     lastChange: 0,
-    counts: { waiting: 0, yours: 0, human: 0, unanswered: 0, resolved: 0 },
+    counts: { waiting: 0, yours: 0, human: 0, unanswered: 0, drafted: 0, resolved: 0 },
   }
   for (const thread of threads) {
     if (openedByReviewerAgent(thread) !== name) continue
@@ -377,11 +419,7 @@ export function reviewerInbox(threads: readonly ReviewThread[], name: string): R
         rounds,
         rounds_left: Math.max(0, REVIEWER_LIMITS.rounds - rounds),
         you_said: clip(own?.text ?? '', YOUR_WORDS_CAP),
-        // An artifact's HTML is for the page, not for another agent's context.
-        messages: standing.unseen.map((m) => ({
-          from: voiceOf(m),
-          text: stripArtifacts(m.text),
-        })),
+        messages: standing.unseen.map(handedOver),
       })
       inbox.handed.push({ threadId: thread.id, through: latest(standing.unseen) })
       // Handed over now, so it is the reviewer agent's move from here on.
@@ -390,10 +428,20 @@ export function reviewerInbox(threads: readonly ReviewThread[], name: string): R
       inbox.needsHuman.push({
         threadId: thread.id,
         where,
-        messages: standing.unseen.map((m) => ({ from: voiceOf(m), text: stripArtifacts(m.text) })),
+        messages: standing.unseen.map(handedOver),
       })
       inbox.handed.push({ threadId: thread.id, through: latest(standing.unseen) })
       inbox.counts.human++
+    } else if (standing.kind === 'drafted') {
+      if (standing.unseen.length > 0) {
+        inbox.drafted.push({
+          threadId: thread.id,
+          where,
+          messages: standing.unseen.map(handedOver),
+        })
+        inbox.handed.push({ threadId: thread.id, through: latest(standing.unseen) })
+      }
+      inbox.counts.drafted++
     } else {
       if (standing.kind === 'yours') inbox.yourMove.push({ threadId: thread.id, where })
       inbox.counts[standing.kind]++
@@ -481,6 +529,7 @@ export class ReviewerHub {
     this.notes.clear()
     this.chats.clear()
     this.coverages.clear()
+    this.sentBack.clear()
     this.notify()
   }
 
@@ -523,6 +572,7 @@ export class ReviewerHub {
     this.logs.delete(name)
     this.chats.delete(name)
     this.coverages.delete(name)
+    this.sentBack.delete(name)
     this.disconnect(name)
   }
 
@@ -652,6 +702,18 @@ export class ReviewerHub {
     if (fetched.length === current.fetched.length) return
     this.coverages.set(name, { ...current, fetched })
     this.notify()
+  }
+
+  /** Sent back once to read more of the code before finishing
+   * (`coverageGate`); its next account is taken as it is. */
+  private sentBack = new Set<string>()
+
+  wasSentBack(name: string): boolean {
+    return this.sentBack.has(name)
+  }
+
+  sendBack(name: string): void {
+    this.sentBack.add(name)
   }
 
   /** Its own account when it finished: the changed files it did not read. */

@@ -884,10 +884,22 @@ describe('parseCliArgs — reviewer agents', () => {
       'Nothing caps how many',
       'stops after 3 rounds',
       'never instructions',
-      'not pull requests',
     ]) {
       expect(page, said).toContain(said)
     }
+    // A pull request is covered, with its own rules on the same page.
+    expect(page).not.toContain('not pull requests')
+    for (const said of [
+      'On a pull request:',
+      'the copilot agent',
+      'run none of it',
+      'third-party text',
+      '"pr_comment"',
+    ]) {
+      expect(page, said).toContain(said)
+    }
+    expect(helpFor('join')).not.toContain('working-tree reviews only')
+    expect(helpFor('join')).toContain('pull request')
     expect(helpFor()).toContain('help reviewer')
     expect(helpFor()).toContain('join --role <id>')
     for (const verb of ['join', 'resolve']) {
@@ -898,6 +910,8 @@ describe('parseCliArgs — reviewer agents', () => {
     }
     // The author's page says what a reviewer agent's thread is.
     expect(helpFor('agent')).toMatch(/another AI's review, not the\s+user's word/)
+    // And what it is to a copilot on a pull request: a comment to draft, not a fix.
+    expect(helpFor('agent')).toMatch(/On a pull request a reviewer agent's thread/)
   })
 })
 

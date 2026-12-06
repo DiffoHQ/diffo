@@ -188,7 +188,10 @@ export class ReviewStore {
    * The decision taken back: a dismissed suggestion returns live, with its
    * buttons. An added one does too, but only once the draft it became is gone
    * (discarded) — while the draft stands, reviving the suggestion would offer
-   * the same comment twice. Null when there is nothing to restore.
+   * the same comment twice. A thread closed meanwhile opens again, without
+   * going back to an agent: a suggestion shows only on an open thread, and
+   * handing it back where nobody sees it would lose it. Null when there is
+   * nothing to restore.
    */
   restorePrComment(threadId: string, messageId: string): ReviewThread | null {
     const current = this.state.threads.find((t) => t.id === threadId)
@@ -201,7 +204,8 @@ export class ReviewStore {
     ) {
       return null
     }
-    return this.setPrCommentOutcome(threadId, messageId, undefined)
+    const restored = this.setPrCommentOutcome(threadId, messageId, undefined)
+    return restored?.state === 'resolved' ? this.setState(threadId, 'sent') : restored
   }
 
   private setPrCommentOutcome(

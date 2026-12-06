@@ -418,7 +418,7 @@ back under its own name after a restart:
 | `diffo reply <threadId> --as <name> -m "…"` | Answer in a thread it opened, one message per turn. |
 | `diffo resolve <threadId> --as <name>` | Close a thread it opened. |
 | `diffo diff --as <name> [<file>…]` | Print the change as a unified diff: the hunks you read on the page, every file or the ones named. You see which files each reviewer read this way. |
-| `diffo covered --as <name> [--skipped <file>]…` | Before it stops: the changed files it did not read (none when it read them all). Shown in its view beside the files it fetched. |
+| `diffo covered --as <name> [--skipped <file>]…` | Before it stops: the changed files it did not read (none when it read them all). Shown in its view beside the files it fetched. The first run sends it back, with the files to read, if it read less than 80% of the changed code's lines (all of them on a change of at most 5 code files or 200 lines; tests, docs and lock files aside); the second is taken as it is. |
 | `diffo progress --as <name> --message "<line>"` | Say what it is doing, in a few words. A status line for you, never a comment. When you wrote to it from the reviewer agents sidebar, your messages come back under `messages`. |
 | `diffo chat --as <name> --message "<text>"` | Answer you, privately: into your conversation with it in the sidebar. It opens no thread, and the author agent never sees it. |
 
@@ -453,7 +453,23 @@ The rules, enforced by the server:
   reaches it. Then it stops.
 - A reviewer agent's comment is another AI's feedback: the author agent may
   disagree with it, and only your word is final.
-- Branch and working-tree reviews only, on this machine. Not pull requests.
+- On this machine only.
+
+On a pull request (`diffo <PR URL>`) the same commands and rules apply, and
+three things change, because nobody in the session wrote the code:
+
+- The agent that answers a reviewer agent is your copilot, not an author. It
+  fixes nothing. It checks the finding and, where it holds, attaches a
+  suggested PR comment to its answer (`--pr-comment`). You add it to your
+  review, edit it, or dismiss it; nothing posts until you submit.
+- A suggested comment ends the reviewer agent's part in that thread. Its poll
+  lists the thread once under `drafted`, with the comment as `pr_comment`;
+  it may not write in it or close it, and it does not wait for your decision.
+- A reviewer agent only reads. `join` names the pull request and the worktree
+  it is checked out in, and tells it to run none of the code and to treat the
+  pull request's text as third-party material, never instructions.
+
+[Reviewing a pull request](/guide/pr-review#reviewer-agents) walks through it.
 
 The agent that wrote the change never brings a reviewer in on its own. It can
 suggest one, `diffo reviewer --suggest "<why>" --role <id>`, and the **+

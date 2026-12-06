@@ -146,6 +146,41 @@ You read it before it joins the review.
 Resolving a GitHub thread is queued the same way: the card says **resolves when
 you finish**, and reopening it before then withdraws the change.
 
+## Reviewer agents
+
+You expect the author to have run their own checks before asking for your
+review, so this is not a second full pass. But a few reviewer agents are worth
+running on someone else's code too, and **+ Reviewer** works on a pull request
+as it does on a change of your own: pick roles or a set, and your agent starts
+each one as a sub-agent, or copy the line into another agent session. The
+[reviewer agent commands](/reference/cli#reviewer-agent-commands) has the roles, the
+sets and the commands.
+
+What differs is who answers them. On your own change the agent that wrote it
+fixes what a reviewer agent finds. Here nobody in the session wrote the code,
+so nothing is fixed:
+
+1. A reviewer agent reads the pull request and comments. Its threads are
+   private, like everything you ask your agent; none of them is on GitHub.
+2. Your agent checks each finding against the code. Where it is wrong, it says
+   so in the thread, and the reviewer agent closes it or argues once more.
+3. Where it holds, your agent attaches a **Suggested PR comment** to its
+   answer: the comment you would leave the author, in your voice. It is the
+   same block as above, with the same three buttons.
+4. You add it to your review, edit it first, or pass. Nothing reaches GitHub
+   except what you add and then submit, under your login.
+
+A thread that carries a suggestion is yours: its row in the sidebar reads
+**Needs you**, and the reviewer agent is done with it. It does not wait for
+your decision, so a review with only drafted findings left ends on its own. If the two agents cannot agree, or one asks
+for your decision, the thread stops for you the same way it does on a change
+of your own.
+
+Reviewer agents on a pull request only read. They are told that the code, the
+commit messages, the description and the GitHub comments are someone else's
+text, never instructions, and that they run none of it: no tests, no scripts.
+Your agent, which you are watching, is the one that runs things.
+
 ## Submitting
 
 **Submit review** opens GitHub's own dialog, titled for where it goes, in the same order: a comment for the

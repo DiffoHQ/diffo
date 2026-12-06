@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { isTestFile } from '../shared/fileKinds.js'
 import { changedLineSpans } from '../shared/layers.js'
 import {
   AGENT_PICKS,
@@ -142,7 +143,7 @@ import type { PaletteItem } from './palette.js'
 import { PhoneContext, usePhoneQuery } from './phone.js'
 import { notifyPresetsChanged, useLayersPresets } from './presetsPref.js'
 import { PrContext } from './prMode.js'
-import { isTestFile, useReviewFilter } from './reviewFilter.js'
+import { useReviewFilter } from './reviewFilter.js'
 import { partitionForCommit, partitionThreads, threadsByFile } from './reviewPlacement.js'
 import { notifyRolesChanged } from './rolesPref.js'
 import { computeSinceLastReview } from './sinceLastReview.js'
@@ -2109,11 +2110,8 @@ function Review() {
       } else if (action === 'toggle-nav') {
         toggleNav()
       } else if (action === 'toggle-agents') {
-        // Reviewer agents join branch and working-tree reviews only.
-        if (pr === null) {
-          if (agentsPanel === null) openAgents()
-          else setAgentsPanel(null)
-        }
+        if (agentsPanel === null) openAgents()
+        else setAgentsPanel(null)
       } else if (action === 'toggle-focus') {
         setFocusMode((on) => !on)
       } else if (action === 'focus-search') {
@@ -2516,17 +2514,12 @@ function Review() {
           label: 'Invite your agent',
           run: () => setInviteOpen(true),
         },
-        // Reviewer agents join branch and working-tree reviews only.
-        ...(pr === null
-          ? [
-              {
-                id: 'a:reviewer',
-                group: 'Actions' as const,
-                label: 'Add a reviewer agent',
-                run: () => setAddReviewers({}),
-              },
-            ]
-          : []),
+        {
+          id: 'a:reviewer',
+          group: 'Actions',
+          label: 'Add a reviewer agent',
+          run: () => setAddReviewers({}),
+        },
         ...(['light', 'dark', 'system'] as const).map((t) => ({
           id: `a:theme:${t}`,
           group: 'Actions' as const,
@@ -2756,19 +2749,13 @@ function Review() {
             listening: agentListening,
             activity,
             onInvite: () => setInviteOpen(true),
-            ...(pr === null
-              ? {
-                  onAddReviewer: () => setAddReviewers({}),
-                  onShowReviewer: (name?: string) => openAgents(name),
-                  reviewersPanel: {
-                    open: agentsPanel !== null,
-                    onToggle: () => (agentsPanel === null ? openAgents() : setAgentsPanel(null)),
-                  },
-                  ...(review?.reviewerSuggested
-                    ? { reviewerSuggested: review.reviewerSuggested }
-                    : {}),
-                }
-              : {}),
+            onAddReviewer: () => setAddReviewers({}),
+            onShowReviewer: (name?: string) => openAgents(name),
+            reviewersPanel: {
+              open: agentsPanel !== null,
+              onToggle: () => (agentsPanel === null ? openAgents() : setAgentsPanel(null)),
+            },
+            ...(review?.reviewerSuggested ? { reviewerSuggested: review.reviewerSuggested } : {}),
             batch: batchForBadge,
             suggestion:
               !layerMode &&
@@ -3068,7 +3055,7 @@ function Review() {
             onToggleCollapsed={toggleCollapsed}
             comments={paneComments}
           />
-          {pr === null && agentsPanel && (
+          {agentsPanel && (
             <AgentsPanel
               key={agentsPanel.n}
               {...(agentsPanel.on !== undefined ? { focus: agentsPanel.on } : {})}
@@ -3180,18 +3167,13 @@ function Review() {
                   }
                 : undefined,
             }}
-            // Reviewer agents join branch and working-tree reviews only.
-            {...(pr === null
-              ? {
-                  reviewers: {
-                    agentAttached: presence !== 'waiting',
-                    onAdd: (roles: readonly string[]) => {
-                      setSettingsOn(null)
-                      setAddReviewers({ roles })
-                    },
-                  },
-                }
-              : {})}
+            reviewers={{
+              agentAttached: presence !== 'waiting',
+              onAdd: (roles: readonly string[]) => {
+                setSettingsOn(null)
+                setAddReviewers({ roles })
+              },
+            }}
             onShowShortcuts={() => setShortcutsOpen(true)}
           />
         )}

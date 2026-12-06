@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fixturePr } from '../../forge/fixture.js'
 import {
   AGENT_PICKS_SET,
   BUILT_IN_ROLES,
@@ -10,6 +11,7 @@ import {
   type ReviewerSet,
 } from '../../shared/roles.js'
 import { type Reviewers, ReviewersContext } from '../actors.js'
+import { PrContext } from '../prMode.js'
 import { InviteReviewer } from './InviteReviewer.js'
 
 afterEach(cleanup)
@@ -75,21 +77,25 @@ function show(
     preselect?: readonly string[]
     picked?: { set: string; reason?: string }
     reviewers?: Reviewers
+    /** The review is of a pull request. */
+    pr?: boolean
   } = {},
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <ReviewersContext.Provider value={options.reviewers ?? NOBODY}>
-        <InviteReviewer
-          agentAttached={options.agentAttached ?? true}
-          onClose={options.onClose ?? (() => {})}
-          {...(options.onManage ? { onManage: options.onManage } : {})}
-          {...(options.suggested ? { suggested: options.suggested } : {})}
-          {...(options.preselect ? { preselect: options.preselect } : {})}
-          {...(options.picked ? { picked: options.picked } : {})}
-        />
-      </ReviewersContext.Provider>
+      <PrContext.Provider value={options.pr ? fixturePr() : null}>
+        <ReviewersContext.Provider value={options.reviewers ?? NOBODY}>
+          <InviteReviewer
+            agentAttached={options.agentAttached ?? true}
+            onClose={options.onClose ?? (() => {})}
+            {...(options.onManage ? { onManage: options.onManage } : {})}
+            {...(options.suggested ? { suggested: options.suggested } : {})}
+            {...(options.preselect ? { preselect: options.preselect } : {})}
+            {...(options.picked ? { picked: options.picked } : {})}
+          />
+        </ReviewersContext.Provider>
+      </PrContext.Provider>
     </QueryClientProvider>,
   )
 }
@@ -198,6 +204,21 @@ describe('InviteReviewer — how they join', () => {
     )
     // No line to paste until that way is picked.
     expect(screen.queryByText(/run join --role/)).toBeNull()
+  })
+
+  it('on a pull request it says who answers them, and that you decide what posts', async () => {
+    show({ pr: true })
+    await box('General')
+    expect(
+      screen.getByText(/drafts the comment for the author; you decide what posts/),
+    ).toBeTruthy()
+    expect(screen.getByText('As sub-agents of your agent')).toBeTruthy()
+    expect(screen.queryByText(/the agent that wrote the change/)).toBeNull()
+    cleanup()
+    show()
+    await box('General')
+    expect(screen.getByText('As sub-agents of the agent that wrote the change')).toBeTruthy()
+    expect(screen.getByText(/you settle what the two cannot/)).toBeTruthy()
   })
 
   it('another session: one line per role ticked, each with its own Copy', async () => {

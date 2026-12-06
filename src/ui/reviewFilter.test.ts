@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { isTestFile } from '../shared/fileKinds.js'
 import type { FileChange } from '../shared/types.js'
-import { isTestFile, reviewScope, splitFiles } from './reviewFilter.js'
+import { reviewScope, splitFiles } from './reviewFilter.js'
 
 function file(path: string, hunkIds: string[] = ['h1']): FileChange {
   return {

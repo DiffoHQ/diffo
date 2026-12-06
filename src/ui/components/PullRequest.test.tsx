@@ -297,6 +297,56 @@ describe("the agent's suggested PR comment inside a private thread", () => {
     )
   })
 
+  it("works the same in a reviewer agent's thread: the finding is its, the comment is yours to add", () => {
+    const fromJuno = suggested()
+    fromJuno.messages[0] = { ...fromJuno.messages[0]!, by: 'juno' }
+    const acts = actions({ dismissPrComment: vi.fn(async () => ({})) })
+    const { container } = render(onPr(<ThreadList threads={[fromJuno]} actions={acts} />))
+    const block = screen.getByTestId('pr-suggestion')
+    expect(block.textContent).toContain('Late completions reset the streak here.')
+    expect(container.querySelector('.thread-badge-pr')!.textContent).toContain(
+      'suggests a PR comment',
+    )
+    // Yours to decide, so it never reads as the two agents still talking.
+    expect(container.textContent).not.toContain('With juno')
+    // Nobody here wrote the code: the answer is the copilot's.
+    expect(container.textContent).toContain('Copilot agent')
+    expect(container.textContent).not.toContain('Author agent')
+    fireEvent.click(within(block).getByRole('button', { name: /^Add as PR comment draft$/ }))
+    expect(acts.create).toHaveBeenCalledWith(
+      fromJuno.anchor,
+      expect.stringContaining('Late completions reset the streak here.'),
+      undefined,
+      { audience: 'pr', origin: { threadId: 't1', messageId: 'm2' } },
+    )
+  })
+
+  it("Post as PR comment in a reviewer agent's thread starts from a draft or your words, never an agent's", () => {
+    const at = '2026-09-24T10:00:00Z'
+    const finding = { id: 'm1', author: 'reviewer' as const, by: 'juno', text: 'no cap here', at }
+    const answer = {
+      id: 'm2',
+      author: 'agent' as const,
+      text: 'it does not hold: capped in retry.ts',
+      at,
+    }
+    // Unanswered, or answered without a draft: neither agent's words are a
+    // comment for the author.
+    expect(promotionText(thread({ messages: [finding] }))).toBe('')
+    expect(promotionText(thread({ messages: [finding, answer] }))).toBe('')
+    const mine = { id: 'm3', author: 'reviewer' as const, text: 'Worth a cap anyway?', at }
+    expect(promotionText(thread({ messages: [finding, answer, mine] }))).toBe('Worth a cap anyway?')
+    const drafted = {
+      ...answer,
+      text: 'it holds',
+      prComment: {
+        text: 'Retries need a cap.',
+        outcome: { kind: 'dismissed' as const, at },
+      },
+    }
+    expect(promotionText(thread({ messages: [finding, drafted] }))).toBe('Retries need a cap.')
+  })
+
   it('the head note opens the voice when the review offers it, and stays a plain note otherwise', () => {
     const editVoice = vi.fn()
     render(onPr(<ThreadList threads={[suggested()]} actions={actions({ editVoice })} />))

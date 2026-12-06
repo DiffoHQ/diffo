@@ -355,7 +355,9 @@ export function parsePrComment(value: unknown): string | undefined {
  * open. Earlier suggestions in the same thread are superseded, decided or
  * not — a redraft replaces, it never stacks.
  */
-export function liveSuggestion(thread: ReviewThread): ReviewMessage | null {
+export function liveSuggestion(
+  thread: Pick<ReviewThread, 'messages' | 'state' | 'audience'>,
+): ReviewMessage | null {
   if (isPublic(thread) || thread.state === 'resolved') return null
   for (let i = thread.messages.length - 1; i >= 0; i--) {
     const m = thread.messages[i]!
@@ -522,13 +524,36 @@ export function openedByReviewerAgent(thread: Pick<ReviewThread, 'messages'>): s
 }
 
 /**
+ * On a pull request: a reviewer agent's thread whose last word is the
+ * copilot's answer carrying a suggested comment for the author. The finding
+ * held and the comment is drafted, so the thread is the human's from here,
+ * decided or not: the reviewer agent is done with it. Once the human writes
+ * in it, it is a conversation again.
+ */
+export function draftedForHuman(thread: Pick<ReviewThread, 'messages' | 'audience'>): boolean {
+  if (isPublic(thread) || openedByReviewerAgent(thread) === null) return false
+  const last = thread.messages.at(-1)
+  return last?.author === 'agent' && last.prComment !== undefined
+}
+
+/**
  * The agents are talking to each other here, not to the human: a reviewer
  * agent's thread in which the last reviewer to speak was an agent. Once the
  * human writes in it, the next answer is to them, and the thread reads as any
- * thread of theirs until a reviewer agent speaks again.
+ * thread of theirs until a reviewer agent speaks again. On a pull request an
+ * answer that drafts a comment for the author is to them too
+ * (`draftedForHuman`).
  */
-export function betweenAgents(thread: Pick<ReviewThread, 'messages'>): boolean {
-  if (openedByReviewerAgent(thread) === null) return false
+export function betweenAgents(
+  thread: Pick<ReviewThread, 'messages' | 'state' | 'audience'>,
+): boolean {
+  if (
+    openedByReviewerAgent(thread) === null ||
+    draftedForHuman(thread) ||
+    liveSuggestion(thread) !== null
+  ) {
+    return false
+  }
   const last = thread.messages.findLast((m) => m.author === 'reviewer')
   return last !== undefined && !isHumanMessage(last)
 }
