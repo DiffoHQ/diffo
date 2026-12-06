@@ -1,4 +1,5 @@
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { isTestFile } from '../../shared/fileKinds.js'
 import type { ReviewThread } from '../../shared/review.js'
 import type { FileChange } from '../../shared/types.js'
 import {
@@ -16,7 +17,6 @@ import { fileAnchor } from '../hooks.js'
 import type { ResolvedLayer } from '../layers.js'
 import { type MapData, useMapData } from '../mapContext.js'
 import type { MapColor } from '../mapPref.js'
-import { isTestFile } from '../reviewFilter.js'
 import type { ThreadItem } from '../threads.js'
 import { Icon } from './Icon.js'
 

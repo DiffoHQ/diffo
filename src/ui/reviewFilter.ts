@@ -2,8 +2,6 @@ import { useCallback, useMemo, useState } from 'react'
 import { isTestFile } from '../shared/fileKinds.js'
 import type { FileChange } from '../shared/types.js'
 
-export { isTestFile }
-
 /** Above this many files, Hide reviewed starts on — a review this size needs it
  * before the reviewer knows to look for it, and one click either way is remembered
  * forever after. Hide tests never auto-arms: retiring a whole category of file

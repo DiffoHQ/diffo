@@ -529,6 +529,7 @@ export class ReviewerHub {
     this.notes.clear()
     this.chats.clear()
     this.coverages.clear()
+    this.sentBack.clear()
     this.notify()
   }
 
@@ -571,6 +572,7 @@ export class ReviewerHub {
     this.logs.delete(name)
     this.chats.delete(name)
     this.coverages.delete(name)
+    this.sentBack.delete(name)
     this.disconnect(name)
   }
 

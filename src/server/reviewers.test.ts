@@ -210,6 +210,16 @@ describe('reviewerInbox — on a pull request', () => {
 })
 
 describe('ReviewerHub', () => {
+  it('forgets a send-back with the round, and with the reviewer', () => {
+    const hub = new ReviewerHub()
+    hub.sendBack('juno')
+    hub.clear()
+    expect(hub.wasSentBack('juno')).toBe(false)
+    hub.sendBack('juno')
+    hub.remove('juno')
+    expect(hub.wasSentBack('juno')).toBe(false)
+  })
+
   afterEach(() => vi.useRealTimers())
 
   it('a reviewer agent is here for a while after a command, and listening while it polls', () => {

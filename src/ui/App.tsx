@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { isTestFile } from '../shared/fileKinds.js'
 import { changedLineSpans } from '../shared/layers.js'
 import {
   AGENT_PICKS,
@@ -142,7 +143,7 @@ import type { PaletteItem } from './palette.js'
 import { PhoneContext, usePhoneQuery } from './phone.js'
 import { notifyPresetsChanged, useLayersPresets } from './presetsPref.js'
 import { PrContext } from './prMode.js'
-import { isTestFile, useReviewFilter } from './reviewFilter.js'
+import { useReviewFilter } from './reviewFilter.js'
 import { partitionForCommit, partitionThreads, threadsByFile } from './reviewPlacement.js'
 import { notifyRolesChanged } from './rolesPref.js'
 import { computeSinceLastReview } from './sinceLastReview.js'
