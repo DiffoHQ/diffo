@@ -42,6 +42,7 @@ import {
   type Coverage,
   type DraftOrigin,
   describeAnchor,
+  draftedForHuman,
   isHumanMessage,
   isPublic,
   type Layer,
@@ -500,6 +501,10 @@ export function createApp(
   })
 
   /** Why an agent may not write in a thread that ran out of rounds. */
+  /** A reviewer agent writing in, or closing, a thread whose finding the
+   * copilot agent drafted into a comment for the human (`draftedForHuman`). */
+  const DRAFTED_FOR_HUMAN =
+    "the copilot agent drafted a comment for the pull request's author from your finding, so this thread is the human's now: they add, edit or dismiss it. Leave it; there is nothing more for you to do in it"
   const STOPPED = `this thread reached ${REVIEWER_LIMITS.rounds} rounds between the reviewer agent and the ${attachedAgentName(onPr)}, so it stopped and waits for the human reviewer: no agent may write in it until they reply or resolve it`
   /** Why a stopped thread is the human's: an agent asked them, or the rounds ran out. */
   const stoppedWhy = (thread: ReviewThread): string =>
@@ -1431,6 +1436,7 @@ export function createApp(
       if (current.needsYou || roundsOf(current) >= REVIEWER_LIMITS.rounds) {
         return c.json({ error: stoppedWhy(current) }, 409)
       }
+      if (draftedForHuman(current)) return c.json({ error: DRAFTED_FOR_HUMAN }, 409)
       // The human's until they send it: they wrote here and are holding the
       // line, or reopened the thread. A reply now would queue it for the author
       // agent with what they have not sent in it.
@@ -1664,14 +1670,10 @@ export function createApp(
       }
       // On a pull request the answer may carry the comment the human would
       // leave the author, shown only while the thread is open: closing it
-      // would take the suggestion away before they chose.
-      if (liveSuggestion(mine)) {
-        return c.json(
-          {
-            error: `the human has not decided on the comment suggested for the pull request in this thread, and closing it would withdraw it; leave it open, and run \`poll --as ${who.name}\`: it says when they have`,
-          },
-          409,
-        )
+      // would take the suggestion away before they chose, and after they chose
+      // the thread is still theirs to close.
+      if (draftedForHuman(mine) || liveSuggestion(mine)) {
+        return c.json({ error: DRAFTED_FOR_HUMAN }, 409)
       }
       // Reopened by the human: closing it again is not the reviewer's answer
       // to give before they have said why.
@@ -2786,7 +2788,7 @@ export function createApp(
     hub.reported(who.name, skipped)
     // Its account is the last thing it does: with nothing of its own left
     // open, that is the end of its review, raised anything or not.
-    const inbox = reviewerInbox(review!.get().threads, who.name)
+    const inbox = reviewerInbox(review!.get().threads, who.name, onPr)
     const settled =
       inbox.counts.waiting === 0 && inbox.counts.human === 0 && inbox.yourMove.length === 0
     if (settled && hub.activity(who.name).at(-1)?.kind !== 'done') {
@@ -3009,7 +3011,9 @@ export function createApp(
               'answered',
               n > 0
                 ? `got ${n === 1 ? 'an answer' : `${n} answers`} to read`
-                : 'a thread stopped for the human',
+                : inbox.needsHuman.length > 0
+                  ? 'a thread stopped for the human'
+                  : `${inbox.drafted.length === 1 ? 'a finding' : `${inbox.drafted.length} findings`} drafted for your review`,
             )
             await s.write(
               JSON.stringify({
@@ -3017,6 +3021,7 @@ export function createApp(
                 as: name,
                 threads: inbox.threads,
                 ...(inbox.needsHuman.length > 0 ? { needs_human: inbox.needsHuman } : {}),
+                ...(inbox.drafted.length > 0 ? { drafted: inbox.drafted } : {}),
                 still_waiting: inbox.counts.waiting,
                 next_step: told.nextStep.poll(name),
               }),

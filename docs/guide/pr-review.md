@@ -170,9 +170,9 @@ so nothing is fixed:
 4. You add it to your review, edit it first, or pass. Nothing reaches GitHub
    except what you add and then submit, under your login.
 
-A thread that carries a suggestion is yours until you decide: the reviewer
-agent cannot close it, its row in the sidebar reads **Needs you**, and it
-keeps listening for your answer. If the two agents cannot agree, or one asks
+A thread that carries a suggestion is yours: its row in the sidebar reads
+**Needs you**, and the reviewer agent is done with it. It does not wait for
+your decision, so a review with only drafted findings left ends on its own. If the two agents cannot agree, or one asks
 for your decision, the thread stops for you the same way it does on a change
 of your own.
 

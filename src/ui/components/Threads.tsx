@@ -236,14 +236,22 @@ const REVIEW_STATE_LABEL = {
  * The words an agent reply hands to "Post as PR comment": its ```suggestion
  * block when it wrote one (GitHub renders that as an applicable change), else
  * the reply itself; the reviewer's own last words when the agent never spoke.
+ * A reviewer agent's thread is a talk between agents, so neither side's words
+ * are a comment for the author: only a comment the copilot drafted for it, or
+ * the human's own words, start the box; else it starts empty.
  */
 export function promotionText(thread: ReviewThread): string {
-  const agent = [...thread.messages].reverse().find((m) => m.author === 'agent')
+  const human = () => thread.messages.findLast(isHumanMessage)?.text ?? ''
+  if (openedByReviewerAgent(thread) !== null) {
+    const drafted = thread.messages.findLast((m) => m.author === 'agent' && m.prComment)
+    return drafted?.prComment?.text ?? human()
+  }
+  const agent = thread.messages.findLast((m) => m.author === 'agent')
   if (agent) {
     const block = /```suggestion\n[\s\S]*?```/.exec(agent.text)
     return block ? block[0] : agent.text
   }
-  return [...thread.messages].reverse().find((m) => m.author === 'reviewer')?.text ?? ''
+  return human()
 }
 
 function submitOnCmdEnter(e: React.KeyboardEvent, submit: () => void) {
@@ -1134,8 +1142,11 @@ export function ThreadCard({
                           ? 'You'
                           : m.author === 'agent'
                             ? // Beside a reviewer agent, "Agent" alone would not say which.
+                              // On a pull request it wrote nothing: it is the copilot.
                               opener !== null
-                              ? 'Author agent'
+                              ? pr
+                                ? 'Copilot agent'
+                                : 'Author agent'
                               : 'Agent'
                             : (m.github?.user.login ?? 'GitHub')}
                       </span>

@@ -100,7 +100,8 @@ export function unreadMessages(events: readonly ReviewerEvent[] | undefined): nu
  * A reviewer's thread that only the human can move on: stopped for them (the
  * rounds cap, or an agent asked them to decide), or held by them (a reply written and not sent, or reopened and not
  * sent again), so the reviewer's poll waits on their word. On a pull request
- * also one whose answer carries a suggested comment they have not decided on.
+ * also one whose answer carries a suggested comment they have not decided on:
+ * the reviewer agent is done with that one, and only the human moves it.
  */
 export function waitsOnYou(thread: ReviewThread): boolean {
   if (thread.state === 'resolved') return false

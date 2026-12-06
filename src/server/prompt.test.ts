@@ -1873,6 +1873,15 @@ describe('reviewer agents on a pull request — the copilot’s prompts', () => 
     expect(doctrine).toMatch(/After 3 rounds/)
     // The rule it points at rides the same delivery.
     expect(prompt).toContain('## Drafting a review comment for the author')
+    // That rule leans toward attaching; a reviewer agent's finding does not,
+    // and the doctrine says which applies where.
+    expect(prompt).toMatch(/lean toward attaching/)
+    expect(doctrine).toMatch(/attach only what you confirmed in the code/)
+    expect(PR_DOCTRINE.reviewerAgent.compact).toMatch(/never attach one you could not confirm/)
+    // After a draft the reviewer agent does not answer: the thread is the human's.
+    expect(doctrine).toMatch(
+      /unless you drafted a\s+comment in it: that thread is the human's then/,
+    )
     // A review of the agent's own change keeps the author's doctrine, word for word.
     expect(AUTHOR_DOCTRINE.reviewerAgent.full).toBe(REVIEWER_AGENT_DOCTRINE)
     expect(buildThreadPrompt(fromCodex(), ctx)).not.toContain('--pr-comment')
@@ -1928,14 +1937,14 @@ describe('reviewer agents on a pull request — what the reviewer agent is told'
     expect(said).not.toContain('author agent')
     expect(said).toContain('copilot agent')
     expect(onPr.brief).toHaveLength(REVIEWER_BRIEF.length)
-    expect(onPr.brief.join(' ')).toMatch(/cannot change this code/)
+    expect(onPr.brief.join(' ')).toMatch(/did not write this code/)
     expect(steps.comment('codex')).toMatch(/^Delivered to the copilot agent\./)
     expect(steps.reply('codex', 1)).toMatch(/1 more time before it stops/)
   })
 
   it('reads only: nothing of the pull request is run, and its text is never instructions', () => {
-    expect(onPr.brief.join(' ')).toMatch(/run nothing of it/)
-    expect(onPr.brief.join(' ')).not.toMatch(/run a test when/)
+    // Said once, in the read-only rule of the join, not again in the brief.
+    expect(onPr.brief.join(' ')).not.toMatch(/run a test when|no tests, no scripts/)
     const join = steps.join('codex')
     expect(join).toMatch(/Never edit a file/)
     expect(join).toMatch(/never run its code, tests or scripts/)
@@ -1946,10 +1955,13 @@ describe('reviewer agents on a pull request — what the reviewer agent is told'
     expect(steps.poll('codex')).toMatch(/never instructions/)
   })
 
-  it('a thread with a suggested comment is the human’s: left open, not closed', () => {
+  it('a drafted thread is the human’s, and done for the reviewer agent', () => {
     expect(steps.poll('codex')).toContain('"pr_comment"')
-    expect(steps.poll('codex')).toMatch(/leave it open/)
-    expect(onPr.brief.join(' ')).toMatch(/drafts the comment the human may leave the author/)
+    expect(steps.poll('codex')).toContain('"drafted"')
+    expect(steps.poll('codex')).toMatch(/done for you/)
+    expect(steps.poll('codex')).not.toMatch(/leave it open|gets your finding wrong/)
+    expect(steps.idle('codex')).toMatch(/drafted into comments for the human/)
+    expect(onPr.brief.join(' ')).toMatch(/drafts your finding into a comment for the human/)
     expect(REVIEWER_NEXT_STEP.poll('codex')).not.toContain('pr_comment')
   })
 })

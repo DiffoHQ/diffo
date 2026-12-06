@@ -1,8 +1,8 @@
 import { stripArtifacts } from '../shared/artifacts.js'
 import {
   describeAnchor,
+  draftedForHuman,
   isHumanMessage,
-  liveSuggestion,
   openedByReviewerAgent,
   parseReviewerChat,
   parseReviewerCoverage,
@@ -267,9 +267,12 @@ type Standing =
   | { kind: 'waiting' }
   /** It has the answer and has neither replied nor closed the thread. */
   | { kind: 'yours' }
-  /** Stopped for the human (rounds cap or --ask), and already announced; or
-   * its answer carries a suggested PR comment they have not decided on. */
+  /** Stopped for the human (rounds cap or --ask), and already announced. */
   | { kind: 'human' }
+  /** On a pull request: the copilot agent drafted a comment for the author
+   * from its finding, so the thread is the human's and it is done with it.
+   * `unseen` is that answer while it has not been told. */
+  | { kind: 'drafted'; unseen: ReviewMessage[] }
   /** The author agent's batch closed without an answer. */
   | { kind: 'unanswered' }
   | { kind: 'resolved' }
@@ -281,6 +284,9 @@ function standingOf(thread: ReviewThread, name: string): Standing {
     (m) => m.by !== name && (seen === null || Date.parse(m.at) > seen),
   )
   if (thread.needsYou) return unseen.length > 0 ? { kind: 'stopped', unseen } : { kind: 'human' }
+  // The finding held and became a comment the human may leave the author: the
+  // reviewer agent hears so once, and waits on nothing here after that.
+  if (draftedForHuman(thread)) return { kind: 'drafted', unseen }
   // A reply the human is still holding is not theirs to the agents yet, and
   // neither is a thread they reopened and have not sent again. Their words
   // are on the way, so the reviewer waits for them: unlike a thread stopped at
@@ -289,13 +295,8 @@ function standingOf(thread: ReviewThread, name: string): Standing {
   // An interim reply promises the real one: wait for that.
   if (thread.awaitingFollowUp) return { kind: 'waiting' }
   if (unseen.length > 0) return { kind: 'news', unseen }
-  if (thread.messages.at(-1)?.by === name) {
-    return thread.unanswered ? { kind: 'unanswered' } : { kind: 'waiting' }
-  }
-  // On a pull request the answer may carry the comment the human would leave
-  // the author. Until they add or dismiss it the thread is theirs: closing it
-  // would withdraw the suggestion, so it is not the reviewer agent's move.
-  return liveSuggestion(thread) ? { kind: 'human' } : { kind: 'yours' }
+  if (thread.messages.at(-1)?.by !== name) return { kind: 'yours' }
+  return thread.unanswered ? { kind: 'unanswered' } : { kind: 'waiting' }
 }
 
 const YOUR_WORDS_CAP = 240
@@ -350,6 +351,9 @@ export interface ReviewerInbox {
    * asked them), announced once, with the words it had not read yet: the
    * human's answer, later, comes after these and must not skip them. */
   needsHuman: { threadId: string; where: string; messages: InboxMessage[] }[]
+  /** On a pull request: threads whose finding the copilot agent drafted into
+   * a comment for the human, announced once. They are the human's now. */
+  drafted: { threadId: string; where: string; messages: InboxMessage[] }[]
   /** Answered already, and neither replied to nor closed: its move. */
   yourMove: { threadId: string; where: string }[]
   /** What this inbox hands over, and through which message of each thread:
@@ -370,6 +374,8 @@ export interface ReviewerInbox {
     human: number
     /** The author agent moved on without answering. */
     unanswered: number
+    /** Drafted into a comment for the human (`drafted`): settled for it. */
+    drafted: number
     resolved: number
   }
 }
@@ -390,11 +396,12 @@ export function reviewerInbox(
   const inbox: ReviewerInbox = {
     threads: [],
     needsHuman: [],
+    drafted: [],
     yourMove: [],
     handed: [],
     opened: 0,
     lastChange: 0,
-    counts: { waiting: 0, yours: 0, human: 0, unanswered: 0, resolved: 0 },
+    counts: { waiting: 0, yours: 0, human: 0, unanswered: 0, drafted: 0, resolved: 0 },
   }
   for (const thread of threads) {
     if (openedByReviewerAgent(thread) !== name) continue
@@ -425,6 +432,16 @@ export function reviewerInbox(
       })
       inbox.handed.push({ threadId: thread.id, through: latest(standing.unseen) })
       inbox.counts.human++
+    } else if (standing.kind === 'drafted') {
+      if (standing.unseen.length > 0) {
+        inbox.drafted.push({
+          threadId: thread.id,
+          where,
+          messages: standing.unseen.map(handedOver),
+        })
+        inbox.handed.push({ threadId: thread.id, through: latest(standing.unseen) })
+      }
+      inbox.counts.drafted++
     } else {
       if (standing.kind === 'yours') inbox.yourMove.push({ threadId: thread.id, where })
       inbox.counts[standing.kind]++

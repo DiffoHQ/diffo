@@ -78,7 +78,14 @@ describe('reviewerInbox', () => {
     )
     expect(inbox.threads).toEqual([])
     expect(inbox.yourMove).toEqual([])
-    expect(inbox.counts).toEqual({ waiting: 4, yours: 0, human: 0, unanswered: 1, resolved: 1 })
+    expect(inbox.counts).toEqual({
+      waiting: 4,
+      yours: 0,
+      human: 0,
+      unanswered: 1,
+      drafted: 0,
+      resolved: 1,
+    })
   })
 
   it('announces a stopped thread once, with the words it had not read', () => {
@@ -138,27 +145,42 @@ describe('reviewerInbox — on a pull request', () => {
     prComment: { text: 'This leaks the handle on the error path.' },
   })
 
-  it('names the copilot agent, and hands over the comment it drafted', () => {
+  it('names the copilot agent, and announces a drafted thread once', () => {
     const answer = drafted()
     const inbox = reviewerInbox([thread('t', [codex(), answer])], 'codex', true)
-    expect(inbox.threads[0]!.messages).toEqual([
+    // Not an answer to act on: a finding that held, the human's from here.
+    expect(inbox.threads).toEqual([])
+    expect(inbox.drafted).toEqual([
       {
-        from: 'copilot agent',
-        text: 'it holds',
-        pr_comment: 'This leaks the handle on the error path.',
+        threadId: 't',
+        where: 'src/a.ts:4 (new side)',
+        messages: [
+          {
+            from: 'copilot agent',
+            text: 'it holds',
+            pr_comment: 'This leaks the handle on the error path.',
+          },
+        ],
       },
     ])
+    expect(inbox.handed).toEqual([{ threadId: 't', through: answer.at }])
     expect(voiceOf(answer, true)).toBe('copilot agent')
     expect(voiceOf(answer)).toBe('author agent')
+    const told = reviewerInbox(
+      [thread('t', [codex(), answer], { reviewerSeenAt: answer.at })],
+      'codex',
+      true,
+    )
+    expect(told.drafted).toEqual([])
+    expect(told.handed).toEqual([])
   })
 
-  it('a thread with a suggested comment waits on the human until they decide', () => {
+  it('a drafted thread is done for the reviewer agent, decided or not', () => {
     const answer = drafted()
     const read = thread('t', [codex(), answer], { reviewerSeenAt: answer.at })
-    const waiting = reviewerInbox([read], 'codex', true)
-    expect(waiting.yourMove).toEqual([])
-    expect(waiting.counts).toMatchObject({ human: 1, yours: 0, waiting: 0 })
-    // Decided either way, it is the reviewer agent's to close.
+    const undecided = reviewerInbox([read], 'codex', true)
+    expect(undecided.yourMove).toEqual([])
+    expect(undecided.counts).toMatchObject({ drafted: 1, human: 0, yours: 0, waiting: 0 })
     for (const outcome of [
       { kind: 'dismissed' as const, at: answer.at },
       { kind: 'added' as const, draftThreadId: 'd', edited: false, at: answer.at },
@@ -173,16 +195,17 @@ describe('reviewerInbox — on a pull request', () => {
         'codex',
         true,
       )
-      expect(decided.yourMove).toEqual([{ threadId: 't', where: 'src/a.ts:4 (new side)' }])
-      expect(decided.counts.human).toBe(0)
+      expect(decided.yourMove).toEqual([])
+      expect(decided.counts).toMatchObject({ drafted: 1, human: 0, yours: 0 })
     }
-    // Its own word after the draft is owed an answer again.
-    const pushedBack = reviewerInbox(
-      [{ ...read, messages: [...read.messages, codex('no')] }],
+    // The human writing in it makes it a conversation again.
+    const asked = reviewerInbox(
+      [{ ...read, messages: [...read.messages, human('why here?')] }],
       'codex',
       true,
     )
-    expect(pushedBack.counts).toMatchObject({ waiting: 1, human: 0 })
+    expect(asked.counts.drafted).toBe(0)
+    expect(asked.threads[0]!.messages).toEqual([{ from: 'human reviewer', text: 'why here?' }])
   })
 })
 

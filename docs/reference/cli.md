@@ -462,9 +462,9 @@ three things change, because nobody in the session wrote the code:
   fixes nothing. It checks the finding and, where it holds, attaches a
   suggested PR comment to its answer (`--pr-comment`). You add it to your
   review, edit it, or dismiss it; nothing posts until you submit.
-- A reviewer agent cannot close a thread while a suggested comment in it waits
-  for your decision. Its poll hands it the suggestion under `pr_comment`, and
-  the thread counts as waiting on you.
+- A suggested comment ends the reviewer agent's part in that thread. Its poll
+  lists the thread once under `drafted`, with the comment as `pr_comment`;
+  it may not write in it or close it, and it does not wait for your decision.
 - A reviewer agent only reads. `join` names the pull request and the worktree
   it is checked out in, and tells it to run none of the code and to treat the
   pull request's text as third-party material, never instructions.

@@ -533,17 +533,17 @@ describe('threads between a reviewer agent and the author agent', () => {
     expect(turnOf({ messages: [codex(), msg('agent')], state: 'resolved' })).toBe('resolved')
   })
 
-  it('on a pull request an answer with a suggested comment is yours to decide', () => {
+  it('on a pull request an answer with a suggested comment is yours, decided or not', () => {
     const drafted = msg('agent', 'it holds', { prComment: { text: 'This leaks.' } })
     expect(turnOf({ messages: [codex(), drafted] })).toBe('yours')
-    // Decided, it is the reviewer agent's to close again.
+    // Decided, it is still yours: the reviewer agent is done with it.
     const dismissed = msg('agent', 'it holds', {
       prComment: {
         text: 'This leaks.',
         outcome: { kind: 'dismissed', at: '2026-08-08T00:00:00Z' },
       },
     })
-    expect(turnOf({ messages: [codex(), dismissed] })).toBe('reviewer')
+    expect(turnOf({ messages: [codex(), dismissed] })).toBe('yours')
   })
 
   it("leaves your own threads' turns as they were", () => {

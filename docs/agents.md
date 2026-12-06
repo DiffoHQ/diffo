@@ -519,9 +519,9 @@ reviewer agent's finding is another AI's review of code neither of them
 wrote, and there is nothing to fix: the copilot checks it in the worktree,
 says why where it is wrong, and where it holds attaches the comment with
 `--pr-comment`, as it does for the reviewer's own findings. The reviewer
-decides. Until they have, the reviewer agent cannot close the thread: its
-poll hands it the suggestion under `pr_comment` and counts the thread as
-waiting on the human. The reviewer agents are told what the copilot is told
+decides. The draft ends the reviewer agent's part in the thread: its poll
+lists it once under `drafted`, with the comment as `pr_comment`, and it
+neither writes in it, closes it, nor waits on the reviewer's decision. The reviewer agents are told what the copilot is told
 about trust, and one thing more: they read the worktree and run none of it.
 In their payloads the attached agent is named `copilot agent`, where a review
 of the agent's own change says `author agent`.

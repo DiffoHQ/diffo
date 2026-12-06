@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { fixturePr } from '../forge/fixture.js'
-import { REVIEWER_LIMITS, type ReviewThread, undeliveredThreadIds } from '../shared/review.js'
+import {
+  liveSuggestion,
+  REVIEWER_LIMITS,
+  type ReviewThread,
+  undeliveredThreadIds,
+} from '../shared/review.js'
 import { BUILT_IN_ROLES } from '../shared/roles.js'
 import { DiffoDb } from './db.js'
 import { DeliveryQueue } from './delivery.js'
@@ -1625,32 +1630,59 @@ describe('reviewer agents — on a pull request', () => {
     expect(payload.prompt).toContain('## Drafting a review comment for the author')
   })
 
-  it('the answer carries a suggested comment, and the thread is the human’s until they decide', async () => {
+  it('a drafted comment hands the thread to the human, and the reviewer agent is done', async () => {
     const { app, review } = setup({ pr: true, pollMaxMs: 40 })
     const thread = await comment(app, 'codex', 'no cap on retries')
     expect((await copilotReply(app, thread.id)).status).toBe(200)
     const handed = await reviewerPoll(app, 'codex')
-    expect(handed.threads?.[0]?.messages).toEqual([
-      { from: 'copilot agent', text: 'it holds', pr_comment: 'Retries need a cap.' },
+    // Told once, as a finding that held: nothing in it to act on.
+    expect(handed.threads).toEqual([])
+    expect(handed.drafted).toEqual([
+      expect.objectContaining({
+        threadId: thread.id,
+        messages: [{ from: 'copilot agent', text: 'it holds', pr_comment: 'Retries need a cap.' }],
+      }),
     ])
-    expect(handed.next_step).toContain('"pr_comment"')
-    // Closing it now would withdraw the suggestion before the human saw it.
+    expect(handed.next_step).toContain('"drafted"')
+    // It neither writes in it nor closes it: either would second-guess the
+    // draft, or withdraw it before the human saw it.
+    const reply = await reviewerReply(app, thread.id, 'codex')
+    expect(reply.status).toBe(409)
+    expect(await error(reply)).toMatch(/drafted a comment .* from your finding/)
     const early = await close(app, thread.id, 'codex')
     expect(early.status).toBe(409)
-    expect(await error(early)).toMatch(/has not decided on the comment suggested/)
     expect(review.get().threads[0]!.state).not.toBe('resolved')
-    // So it waits on them, as a thread stopped for the human does.
-    const waiting = await reviewerPoll(app, 'codex')
-    expect(waiting).toMatchObject({ status: 'timeout', with_the_human: 1 })
-    // Decided: the thread is the reviewer agent's to close again.
+    // And it waits on nothing: the review is over for it.
+    const done = await reviewerPoll(app, 'codex')
+    expect(done).toMatchObject({ status: 'idle', counts: { opened: 1, drafted: 1, human: 0 } })
+    expect(done.next_step).toMatch(/drafted into comments for the human/)
+    // Decided, it is still the human's.
     const draft = draftOf(review.get().threads[0]!)
     await page(app, `/api/review/threads/${thread.id}/messages/${draft.id}/pr-comment`, {
       outcome: 'dismissed',
     })
-    expect((await reviewerPoll(app, 'codex')).your_move).toEqual([
-      expect.objectContaining({ threadId: thread.id }),
-    ])
-    expect((await close(app, thread.id, 'codex')).status).toBe(200)
+    expect((await reviewerPoll(app, 'codex')).your_move).toBeUndefined()
+    expect((await close(app, thread.id, 'codex')).status).toBe(409)
+  })
+
+  it('a draft discarded after the thread was closed hands the suggestion back, open', async () => {
+    const { app, review } = setup({ pr: true })
+    const thread = await comment(app, 'codex', 'no cap on retries')
+    await copilotReply(app, thread.id)
+    const draft = draftOf(review.get().threads[0]!)
+    await page(app, '/api/review/threads', {
+      anchor: thread.anchor,
+      text: 'Retries need a cap.',
+      audience: 'pr',
+      origin: { threadId: thread.id, messageId: draft.id },
+    })
+    const publicDraft = review.get().threads.find((t) => t.origin?.threadId === thread.id)!
+    await page(app, `/api/review/threads/${thread.id}/state`, { state: 'resolved' })
+    expect(review.get().threads.find((t) => t.id === thread.id)!.state).toBe('resolved')
+    await page(app, `/api/review/threads/${publicDraft.id}`, undefined, 'DELETE')
+    const back = review.get().threads.find((t) => t.id === thread.id)!
+    expect(back.state).not.toBe('resolved')
+    expect(liveSuggestion(back)?.id).toBe(draft.id)
   })
 
   it('only what the human adds posts: their draft, under their name, never an agent’s message', async () => {

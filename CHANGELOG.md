@@ -18,8 +18,8 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
   PR comment** in your voice, the block you already get for your own
   findings. You add it to your review, edit it first, or dismiss it; nothing
   reaches GitHub except what you add and submit. A thread that carries a
-  suggestion is yours until you decide: the reviewer agent cannot close it
-  and its row reads **Needs you**. On a pull request reviewer agents only
+  suggestion is yours, and its row reads **Needs you**: the reviewer agent
+  is done with it and does not wait for your decision. On a pull request reviewer agents only
   read: they are told to run none of the code, and that the pull request's
   code, commits, description and comments are third-party text, never
   instructions.
