@@ -418,7 +418,7 @@ back under its own name after a restart:
 | `diffo reply <threadId> --as <name> -m "…"` | Answer in a thread it opened, one message per turn. |
 | `diffo resolve <threadId> --as <name>` | Close a thread it opened. |
 | `diffo diff --as <name> [<file>…]` | Print the change as a unified diff: the hunks you read on the page, every file or the ones named. You see which files each reviewer read this way. |
-| `diffo covered --as <name> [--skipped <file>]…` | Before it stops: the changed files it did not read (none when it read them all). Shown in its view beside the files it fetched. |
+| `diffo covered --as <name> [--skipped <file>]…` | Before it stops: the changed files it did not read (none when it read them all). Shown in its view beside the files it fetched. The first run sends it back, with the files to read, if it read less than 80% of the changed code's lines (all of them on a change of at most 5 code files or 200 lines; tests, docs and lock files aside); the second is taken as it is. |
 | `diffo progress --as <name> --message "<line>"` | Say what it is doing, in a few words. A status line for you, never a comment. When you wrote to it from the reviewer agents sidebar, your messages come back under `messages`. |
 | `diffo chat --as <name> --message "<text>"` | Answer you, privately: into your conversation with it in the sidebar. It opens no thread, and the author agent never sees it. |
 

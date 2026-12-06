@@ -702,6 +702,18 @@ export class ReviewerHub {
     this.notify()
   }
 
+  /** Sent back once to read more of the code before finishing
+   * (`coverageGate`); its next account is taken as it is. */
+  private sentBack = new Set<string>()
+
+  wasSentBack(name: string): boolean {
+    return this.sentBack.has(name)
+  }
+
+  sendBack(name: string): void {
+    this.sentBack.add(name)
+  }
+
   /** Its own account when it finished: the changed files it did not read. */
   reported(name: string, skipped: readonly string[]): void {
     const current = this.coverage(name)

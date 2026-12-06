@@ -26,6 +26,13 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ### Changed
 
+- **A reviewer agent reads the change before it finishes.** `diffo covered`
+  counts the changed lines of code the agent fetched and did not skip. Under
+  80% of them, or under all of them on a small change (5 code files or 200
+  lines at most), the first `covered` sends it back with the files it missed,
+  biggest first; the second is taken as it is, skips named. Tests, docs and
+  lock files are left out of the count, for every role alike. The join says
+  so up front.
 - **The server writes a reviewer agent's next step.** `join`, `comment`,
   `reply` and `resolve` with `--as` print the `next_step` the server sends,
   as `chat` already did, because what a reviewer agent is told now depends on

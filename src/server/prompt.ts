@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { findHunk as findHunkIn } from '../shared/anchors.js'
 import { type ArtifactReport, SIZE_HELP, stripArtifacts } from '../shared/artifacts.js'
+import { COVERAGE_BAR, type CoverageGate } from '../shared/coverage.js'
 import {
   formatSpan,
   hunkHeadSpan,
@@ -662,7 +663,7 @@ function reviewerNextStep(side: ReviewerSide) {
   return {
     join: (name: string) => {
       const c = reviewerCommands(name)
-      return `You are reviewer agent "${name}" on this review.${side.joinNote} Read "how_to_review" and your role's focus under "role" first: they decide what is worth a comment. Then read the change with \`${c.diff}\` (every file, or the ones you name: the user sees which you read) and the code around it. The user watches you work: each time you start on a new part of the change, say so with \`${c.progress}\` (a status line on the page, never a comment; a handful over the review is plenty). Leave one comment per finding: \`${c.comment}\` (no --line for a whole file, no file for the whole change). Each one goes straight to the ${peer}. Do not repeat a thread listed under "threads". ${side.handsOff}. When your comments are in, or you have none, run \`${c.poll}\`: it brings the answers, or says at once that there is nothing to wait for. Hold it ${REVIEWER_POLL_STANCE}. \`${CLI_COMMANDS.helpReviewer}\` has the whole protocol.`
+      return `You are reviewer agent "${name}" on this review.${side.joinNote} Read "how_to_review" and your role's focus under "role" first: they decide what is worth a comment. Then read the change with \`${c.diff}\` (every file, or the ones you name: the user sees which you read) and the code around it. The user watches you work: each time you start on a new part of the change, say so with \`${c.progress}\` (a status line on the page, never a comment; a handful over the review is plenty). Read all of the changed code before you finish: \`${c.covered}\` sends you back once if you read less than ${Math.round(COVERAGE_BAR * 100)}% of its changed lines (all of them on a small change; tests, docs and lock files aside). Leave one comment per finding: \`${c.comment}\` (no --line for a whole file, no file for the whole change). Each one goes straight to the ${peer}. Do not repeat a thread listed under "threads". ${side.handsOff}. When your comments are in, or you have none, run \`${c.poll}\`: it brings the answers, or says at once that there is nothing to wait for. Hold it ${REVIEWER_POLL_STANCE}. \`${CLI_COMMANDS.helpReviewer}\` has the whole protocol.`
     },
     comment: (name: string) => {
       const c = reviewerCommands(name)
@@ -695,6 +696,14 @@ function reviewerNextStep(side: ReviewerSide) {
     idleYourMove: (name: string) => {
       const c = reviewerCommands(name)
       return `The threads under "your_move" have an answer you have not acted on: close each with \`${c.resolve}\` or answer it with \`${c.reply}\`. Nothing else of yours waits on an answer, so do not poll again until you have written in one.`
+    },
+    readMore: (
+      name: string,
+      gate: Pick<CoverageGate, 'share' | 'bar'>,
+      unread: readonly string[],
+    ) => {
+      const c = reviewerCommands(name)
+      return `Not done yet: you read ${Math.round(gate.share * 100)}% of the changed code's lines, and finishing needs ${gate.bar === 1 ? 'all of them on a change this small' : `${Math.round(gate.bar * 100)}%`}. Read these, biggest first: \`${CLI} diff --as ${name} ${unread.join(' ')}\`. Comment on what you find as before, then run \`${c.poll}\`: it says when to run \`covered\` again, and that time your account is taken as it is, with what you still skipped named.`
     },
     idleNone: (name: string) =>
       `You have opened no thread in this review, so there is nothing to wait for. Read the change and comment first (\`${reviewerCommands(name).comment}\`). If you found nothing to raise, say what you read with \`${reviewerCommands(name).covered}\`, then end with one line saying so.`,

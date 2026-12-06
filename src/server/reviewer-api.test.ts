@@ -1904,8 +1904,11 @@ describe('reviewer agents — coverage', () => {
     const name = await join(app)
     const bad = await cli(app, '/api/reviewer/coverage', { as: name, skipped: ['nope.ts'] })
     expect(bad.status).toBe(400)
+    // Skipping the only code file is sent back once; said again, it is taken.
+    const back = await cli(app, '/api/reviewer/coverage', { as: name, skipped: ['app.ts'] })
+    expect(await back.json()).toMatchObject({ ok: false })
     const ok = await cli(app, '/api/reviewer/coverage', { as: name, skipped: ['app.ts'] })
-    expect(await ok.json()).toEqual({ ok: true, read: 0, of: 1 })
+    expect(await ok.json()).toEqual({ ok: true, read: 0, of: 1, code_read: 0 })
     expect(parseHubSnapshot(review.loadReviewerHub()).coverage[name]?.reported?.skipped).toEqual([
       'app.ts',
     ])
@@ -1914,6 +1917,7 @@ describe('reviewer agents — coverage', () => {
   it('its account, with nothing of its own open, is the end of its review', async () => {
     const { app, review } = setup()
     const name = await join(app)
+    await cli(app, '/api/reviewer/diff', { as: name })
     await cli(app, '/api/reviewer/coverage', { as: name, skipped: [] })
     const log = parseHubSnapshot(review.loadReviewerHub()).logs[name]!
     expect(log.at(-1)).toMatchObject({ kind: 'done', text: 'finished its review' })
@@ -1931,6 +1935,36 @@ describe('reviewer agents — coverage', () => {
     await cli(app, '/api/reviewer/coverage', { as: name, skipped: [] })
     const log = parseHubSnapshot(review.loadReviewerHub()).logs[name]!
     expect(log.some((e) => e.kind === 'done')).toBe(false)
+  })
+
+  it('too little of the code read is sent back once, with what it did not read', async () => {
+    const { app, review } = setup()
+    const name = await join(app)
+    const back = await cli(app, '/api/reviewer/coverage', { as: name, skipped: [] })
+    const body = (await back.json()) as Record<string, unknown> & { next_step: string }
+    expect(body).toMatchObject({
+      ok: false,
+      code_read: 0,
+      needed: 100,
+      unread: [{ path: 'app.ts', lines: 2 }],
+    })
+    expect(body.next_step).toContain(`diff --as ${name} app.ts`)
+    expect(body.next_step).toMatch(/all of them on a change this small/)
+    // Not a finish, and not its account yet.
+    const hub = parseHubSnapshot(review.loadReviewerHub())
+    expect(hub.logs[name]!.some((e) => e.kind === 'done')).toBe(false)
+    expect(hub.coverage[name]?.reported).toBeUndefined()
+    // Read, it finishes at once.
+    await cli(app, '/api/reviewer/diff', { as: name, files: ['app.ts'] })
+    const done = await cli(app, '/api/reviewer/coverage', { as: name, skipped: [] })
+    expect(await done.json()).toMatchObject({ ok: true, code_read: 100 })
+  })
+
+  it('the join states the bar up front', async () => {
+    const { app } = setup()
+    const res = await cli(app, '/api/reviewer/join', { role: 'general' })
+    const body = (await res.json()) as { next_step: string }
+    expect(body.next_step).toMatch(/sends you back once if you read less than 80%/)
   })
 
   it('the join points the reviewer at diffo diff', async () => {

@@ -320,8 +320,10 @@ The loop:
    \`diffo reply <threadId> --as <name> --message "<text>"\`. Then poll again.
 6. Finish: when the poll says idle, say what you read:
    \`diffo covered --as <name> --skipped <file>\` once per changed file you
-   did not read (no --skipped when you read them all). Then end with one
-   line: how many threads you opened and how many are closed. Do not repeat
+   did not read (no --skipped when you read them all). If you read less
+   than 80% of the changed code's lines (all of them on a small change;
+   tests, docs and lock files aside), it sends you back once with what to
+   read; read it, poll, and run it again. Then end with one line: how many threads you opened and how many are closed. Do not repeat
    or summarize your findings, to the user or to the agent that started you:
    they are in the review, where they are read and answered.
 
@@ -884,9 +886,15 @@ Before you stop: name each changed file you did not read with --skipped (none
 when you read them all). The user sees it beside the files you fetched with
 \`diffo diff\`, so they know what no reviewer looked at. Say it honestly:
 skipping what your role does not touch is fine.
+
+It counts the changed lines of code you fetched and did not skip (tests, docs
+and lock files aside). Under 80% of them, or under all of them on a small
+change (5 code files or 200 changed lines at most), the first run sends you
+back with the files to read, biggest first; the second is taken as it is.
 \`diffo help reviewer\` is the reviewer agent's whole protocol.
 
-Output: {"ok":true,"read":<count>,"of":<count>}`,
+Output: {"ok":true,"read":<count>,"of":<count>,"code_read":<percent>}, or
+{"ok":false,"code_read":<percent>,"needed":<percent>,"unread":[…],"next_step":"…"}`,
   chat: `diffo chat: answer the user, privately, as a reviewer agent
 
 Usage: diffo chat --as <name> --message "<text>"

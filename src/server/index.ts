@@ -15,6 +15,7 @@ import {
   parseArtifactReport,
   REPORT_ISSUES_MAX,
 } from '../shared/artifacts.js'
+import { COVERAGE_LIST_MAX, coverageGate } from '../shared/coverage.js'
 import {
   describeUncovered,
   formatSpan,
@@ -2785,6 +2786,31 @@ export function createApp(
         400,
       )
     }
+    // Too little of the code read to call the review done: sent back once,
+    // with the files it did not read, biggest first. The next account is
+    // taken as it is, so a reviewer that still skips says so, and the page
+    // shows it.
+    const gate = coverageGate(files, hub.coverage(who.name).fetched, skipped)
+    if (!gate.met && !hub.wasSentBack(who.name)) {
+      hub.sendBack(who.name)
+      const unread = gate.unread.slice(0, COVERAGE_LIST_MAX)
+      hub.log(
+        who.name,
+        'doing',
+        `sent back to read more: ${Math.round(gate.share * 100)}% of the changed code read`,
+      )
+      return c.json({
+        ok: false,
+        code_read: Math.round(gate.share * 100),
+        needed: Math.round(gate.bar * 100),
+        unread,
+        next_step: told.nextStep.readMore(
+          who.name,
+          gate,
+          unread.map((f) => f.path),
+        ),
+      })
+    }
     hub.reported(who.name, skipped)
     // Its account is the last thing it does: with nothing of its own left
     // open, that is the end of its review, raised anything or not.
@@ -2795,7 +2821,7 @@ export function createApp(
       hub.log(who.name, 'done', 'finished its review')
     }
     const read = files.length - new Set(skipped).size
-    return c.json({ ok: true, read, of: files.length })
+    return c.json({ ok: true, read, of: files.length, code_read: Math.round(gate.share * 100) })
   })
 
   // The reviewer agent answers the human in their private conversation
