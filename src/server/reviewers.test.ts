@@ -88,6 +88,23 @@ describe('reviewerInbox', () => {
     })
   })
 
+  it('a promise the author agent went quiet on is not waited on: it reads as before the mark kept it', () => {
+    const looking = author('looking')
+    const inbox = reviewerInbox(
+      [
+        thread('broken', [codex(), looking], {
+          awaitingFollowUp: true,
+          unanswered: true,
+          reviewerSeenAt: looking.at,
+        }),
+      ],
+      'codex',
+    )
+    // The author spoke last, so it is the reviewer's move, as it was when the
+    // mark used to clear the promise.
+    expect(inbox.counts).toMatchObject({ waiting: 0, yours: 1 })
+  })
+
   it('announces a stopped thread once, with the words it had not read', () => {
     const messages = [codex(), author(), codex(), author(), codex(), author('no')]
     const stopped = thread('t', messages, { needsYou: 'rounds', reviewerSeenAt: messages[3]!.at })

@@ -312,6 +312,10 @@ export interface ReviewMessage {
   /** A reviewer agent wrote this: its name (see {@link ReviewerAgent}). Only on
    * `reviewer` messages; absent on the human's. */
   by?: string
+  /** Agent only: the agent dismissed the thread instead of acting on it
+   * (`diffo reply --dismiss`), and the text says why. It settles the thread
+   * like any reply — the reviewer resolves it, or writes again to hand it back. */
+  dismissed?: true
   /** Set once the message exists on GitHub: the comment's node id, who wrote it
    * there, and where. A `reviewer` message in a posted public thread without
    * this block is a reply still owed to GitHub. */
@@ -429,13 +433,15 @@ export interface ReviewThread {
    * branch has the anchored sha or message any more. A `sent` hunk thread
    * becomes `addressed` instead; a `sent` commit thread becomes both. */
   codeChanged: boolean
-  /** The agent concluded the batch this thread went out in without replying —
-   * not "slow", so the UI must stop waiting on it. */
+  /** The agent left this thread without a reply — it detached, its session
+   * died, or the reminders ran out. A label for the reviewer only: the thread
+   * is still owed, and goes to the agent again. */
   unanswered?: boolean
   /** The agent's last reply was posted with `--more`: an interim word, with a
    * follow-up promised on this thread. The UI keeps waiting on the agent
    * instead of handing the turn back. Cleared by the agent's next plain
-   * reply; downgraded to `unanswered` when the batch closes without one. */
+   * reply; marked `unanswered` too when the batch closes without one, and
+   * still owed then. */
   awaitingFollowUp?: true
   /** The reviewer's closing note for one Finish round, kept as a thread rather
    * than as prose in the prompt: a note the agent cannot reply to is the one
@@ -857,9 +863,11 @@ export interface ReviewState {
 /**
  * Feedback the reviewer is still owed an answer on — the delivery queue's contents,
  * derived rather than remembered, so a restart cannot drop an Ask nobody collected.
- * The cuts: handed over at all; not already ruled unanswered by a closed batch; not
- * deliberately withheld; not stopped for the human; and a reviewer spoke last —
- * the human, or a reviewer agent, whose words go to the author agent the same way.
+ * The cuts: handed over at all; not deliberately withheld; not stopped for the
+ * human; and the agent still owes the next word — a reviewer spoke last (the
+ * human, or a reviewer agent, whose words go to the author agent the same way),
+ * or the agent's last word was an interim `--more` reply. A thread marked "no
+ * answer" is still owed: the mark tells the reviewer, it never stops delivery.
  */
 export function undeliveredThreadIds(threads: readonly ReviewThread[]): string[] {
   return (
@@ -868,10 +876,9 @@ export function undeliveredThreadIds(threads: readonly ReviewThread[]): string[]
         (t) =>
           !isPublic(t) &&
           (t.state === 'sent' || t.state === 'addressed') &&
-          t.unanswered !== true &&
           t.withheld !== true &&
           t.needsYou === undefined &&
-          t.messages.at(-1)?.author === 'reviewer',
+          (t.messages.at(-1)?.author === 'reviewer' || t.awaitingFollowUp === true),
       )
       // Send order, not array order — the queue's line is a promise a rebuilt queue
       // has to make again. `sentAt` is absent only on older threads, which sort first.

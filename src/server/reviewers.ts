@@ -292,8 +292,10 @@ function standingOf(thread: ReviewThread, name: string): Standing {
   // are on the way, so the reviewer waits for them: unlike a thread stopped at
   // the rounds cap, this one comes back to it.
   if (thread.withheld || thread.state === 'open') return { kind: 'waiting' }
-  // An interim reply promises the real one: wait for that.
-  if (thread.awaitingFollowUp) return { kind: 'waiting' }
+  // An interim reply promises the real one: wait for that — unless the author
+  // agent went quiet on it, which the no-answer mark says (it keeps the promise
+  // so the thread stays owed, but the reviewer has nothing to wait for).
+  if (thread.awaitingFollowUp && !thread.unanswered) return { kind: 'waiting' }
   if (unseen.length > 0) return { kind: 'news', unseen }
   if (thread.messages.at(-1)?.by !== name) return { kind: 'yours' }
   return thread.unanswered ? { kind: 'unanswered' } : { kind: 'waiting' }

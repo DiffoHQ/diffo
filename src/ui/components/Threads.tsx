@@ -132,7 +132,7 @@ function PendingReply({
   owedTo?: string
 }) {
   const when = unanswered
-    ? 'no answer, the agent moved on'
+    ? 'no answer yet, it goes back to the agent'
     : working
       ? `with the agent${since ? ` · ${timeAgo(since)}` : ''}`
       : followUp
@@ -153,8 +153,8 @@ function PendingReply({
         {unanswered ? (
           <span className="pending-none">
             {owedTo
-              ? `Reply to send it to the agent again, or resolve it if ${owedTo}'s point can go.`
-              : "Send it again, or resolve it if you've let it go."}
+              ? `It keeps going back to the agent until it answers. Resolve it if ${owedTo}'s point can go.`
+              : "It keeps going back to the agent until it answers or dismisses it. Resolve it if you've let it go."}
           </span>
         ) : (
           <span className="pending-dots">
@@ -1163,6 +1163,14 @@ export function ThreadCard({
                         ? `answered in ${formatAgentDuration(m.durationMs)}`
                         : `${verbFor(m.author, i)} ${timeAgo(m.at)}`}
                       {m.editedAt && ' · edited'}
+                      {m.author === 'agent' && m.dismissed && (
+                        <span
+                          className="cmt-dismissed"
+                          title="the agent chose not to act on this thread; write again to hand it back"
+                        >
+                          {' · dismissed'}
+                        </span>
+                      )}
                       {m.author === 'github' && ' · on GitHub'}
                       {m.author === 'reviewer' && publicThread && m.github && ' · on GitHub'}
                       {m.author === 'reviewer' &&

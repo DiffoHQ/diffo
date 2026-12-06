@@ -164,6 +164,10 @@ describe('threadTurn — a promised follow-up', () => {
   it('resolved outranks the promise — settled is settled', () => {
     expect(threadTurn({ ...promised(), state: 'resolved' })).toBe('resolved')
   })
+
+  it('a promise that got no follow-up reads no answer, and stays one', () => {
+    expect(threadTurn({ ...promised(), unanswered: true })).toBe('unanswered')
+  })
 })
 
 describe('threads', () => {

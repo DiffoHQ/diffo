@@ -1150,7 +1150,7 @@ describe('the pull loop', () => {
     expect(queue.presenceDetail().reason).toBe('replied')
   })
 
-  it('a batch concluded on only a --more reply marks the thread unanswered', async () => {
+  it('a batch concluded on only a --more reply marks the thread unanswered, and keeps it owed', async () => {
     const { app, review } = setup()
     const created = await post(app, '/api/review/threads', {
       anchor: { kind: 'changeset' },
@@ -1169,7 +1169,8 @@ describe('the pull loop', () => {
     await post(app, '/api/agent/end', {})
     const after = review.get().threads[0]!
     expect(after.unanswered).toBe(true)
-    expect('awaitingFollowUp' in after).toBe(false)
+    // The promise is still unkept: that is what keeps the thread owed.
+    expect(after.awaitingFollowUp).toBe(true)
   })
 
   it('a reply with no delivery outstanding still appends at the end', async () => {
@@ -1194,7 +1195,7 @@ describe('the pull loop', () => {
     ])
   })
 
-  it('a new poll leaves a skipped thread owed; it is reminded, and only then reads no answer', async () => {
+  it('a new poll leaves a skipped thread owed; it is reminded, reads no answer, and still comes back', async () => {
     const { app, review } = setup(undefined, { stallMs: 40, reminderMax: 1 })
     const answered = (await (
       await post(app, '/api/review/threads', { anchor: { kind: 'changeset' }, text: 'q1' })
@@ -1233,15 +1234,22 @@ describe('the pull loop', () => {
     expect(reminder.prompt).toContain('q2')
     expect(reminder.next_step).toContain('Start listening again before you act')
 
-    // Still nothing: after the last reminder the review stops waiting on it.
-    void app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } })
-    await new Promise((r) => setTimeout(r, 80))
+    // Still nothing: past the last reminder the reviewer is told — and the
+    // thread is handed over again all the same. It is never dropped.
+    const again = await pollResult(
+      await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } }),
+    )
+    expect(again).toMatchObject({ status: 'feedback', kind: 'reminder', reminder: 2 })
+    expect(again.threadIds).toEqual([skipped.id])
     const stranded = review.get().threads.find((t) => t.id === skipped.id)!
     expect(stranded.unanswered).toBe(true)
     expect(review.get().threads.find((t) => t.id === answered.id)!.unanswered).toBeUndefined()
 
-    await post(app, `/api/review/threads/${skipped.id}/send`)
-    await tick()
+    // A reply settles it, and the mark goes with it.
+    await post(app, `/api/review/threads/${skipped.id}/messages`, {
+      author: 'agent',
+      text: 'because Y',
+    })
     expect(review.get().threads.find((t) => t.id === skipped.id)!.unanswered).toBeUndefined()
   })
 
@@ -1313,26 +1321,95 @@ describe('the pull loop', () => {
     expect(typeof review.get().lastFinish!.collectedAt).toBe('string')
   })
 
-  it('a thread the agent abandoned is named in the next batch’s prompt', async () => {
-    const { app } = setup()
+  it('a thread the agent abandoned goes to the next poll at once, named as never answered', async () => {
+    const { app, review } = setup()
     const thread = (await (
       await post(app, '/api/review/threads', { anchor: { kind: 'changeset' }, text: 'why?' })
     ).json()) as ReviewThread
     const cov = { coverage: { viewedHunks: 1, totalHunks: 1, skippedFiles: [] } }
     await post(app, '/api/review/finish', cov)
     await pollResult(await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } }))
-    // The agent leaves without a word, and comes back later.
+    // The agent leaves without a word. The reviewer sees "no answer"…
     await post(app, '/api/agent/end', {})
-    const next = Promise.resolve(
-      app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } }),
+    expect(review.get().threads.find((t) => t.id === thread.id)!.unanswered).toBe(true)
+    // …and the next agent to poll gets it without the reviewer lifting a finger.
+    const payload = await pollResult(
+      await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } }),
+    )
+    expect(payload).toMatchObject({ status: 'feedback', kind: 'threads' })
+    expect(payload.threadIds).toEqual([thread.id])
+    expect(payload.prompt).toContain('YOU NEVER ANSWERED THIS')
+    // Handed over afresh: the mark clears until this agent, too, goes quiet.
+    expect(review.get().threads.find((t) => t.id === thread.id)!.unanswered).toBeUndefined()
+  })
+
+  it('a dismiss settles the thread: marked on the message, off the clock, never reminded', async () => {
+    const { app, review, queue } = setup(undefined, { stallMs: 30 }, 120)
+    const thread = (await (
+      await post(app, '/api/review/threads', { anchor: { kind: 'changeset' }, text: 'nice naming' })
+    ).json()) as ReviewThread
+    await post(app, `/api/review/threads/${thread.id}/send`)
+    const agent = { 'x-diffo-agent': 'cli' }
+    await pollResult(await app.request('/api/agent/poll', { headers: agent }))
+    const res = await post(app, `/api/review/threads/${thread.id}/messages`, {
+      author: 'agent',
+      text: 'praise, nothing to act on',
+      dismiss: true,
+    })
+    expect(res.status).toBe(200)
+    const after = review.get().threads.find((t) => t.id === thread.id)!
+    expect(after.messages.at(-1)).toMatchObject({
+      author: 'agent',
+      text: 'praise, nothing to act on',
+      dismissed: true,
+    })
+    expect(queue.deliveredThreadIds()).toEqual([])
+    expect(undeliveredThreadIds(review.get().threads)).toEqual([])
+    // Past the stall window, nothing comes back: the thread is settled.
+    const quiet = (await pollResult(await app.request('/api/agent/poll', { headers: agent }))) as {
+      status: string
+    }
+    expect(quiet.status).toBe('timeout')
+    // The reviewer writing again hands it back.
+    await post(app, `/api/review/threads/${thread.id}/messages`, { text: 'it was a question' })
+    const back = await pollResult(await app.request('/api/agent/poll', { headers: agent }))
+    expect(back.threadIds).toEqual([thread.id])
+  })
+
+  it('a dismiss is a whole answer, and only for a thread still open to one', async () => {
+    const { app } = setup()
+    const thread = (await (
+      await post(app, '/api/review/threads', { anchor: { kind: 'changeset' }, text: 'why?' })
+    ).json()) as ReviewThread
+    await post(app, `/api/review/threads/${thread.id}/send`)
+    const url = `/api/review/threads/${thread.id}/messages`
+    expect(
+      (await post(app, url, { author: 'agent', text: 'x', dismiss: true, more: true })).status,
+    ).toBe(400)
+    await post(app, `/api/review/threads/${thread.id}/state`, { state: 'resolved' })
+    expect((await post(app, url, { author: 'agent', text: 'x', dismiss: true })).status).toBe(409)
+  })
+
+  it('a poll whose session died says so instead of answering with nothing', async () => {
+    const root = tempRepo()
+    const review = new ReviewStore(root, makeDb(root), { kind: 'working-tree' })
+    let alive = true
+    const queue = new DeliveryQueue(undefined, undefined, {
+      isAlive: () => alive,
+      checkEveryMs: 5,
+    })
+    const app = createApp(
+      { root, spec: { kind: 'working-tree' }, clientDir: '/nope', pollHeartbeatMs: 5 },
+      new ChangesetStore(root, { kind: 'working-tree' }),
+      review,
+      queue,
+    )
+    const polled = Promise.resolve(
+      app.request('/api/agent/poll', { headers: { 'x-diffo-session-pid': '424242' } }),
     ).then(pollResult)
     await tick()
-
-    await post(app, '/api/review/finish', cov)
-    const payload = await next
-    expect(payload.prompt).toContain('YOU NEVER ANSWERED THIS')
-    expect(payload.prompt).toContain('1 of the threads below you were already given once')
-    expect(payload.threadIds).toContain(thread.id)
+    alive = false
+    expect(await polled).toMatchObject({ status: 'gone' })
   })
 
   it('a copied finish still records where you left off — that is not the agent‘s to grant', async () => {

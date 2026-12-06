@@ -79,13 +79,34 @@ describe('rehydrateQueue — feedback outlives the process that queued it', () =
     expect(afterRestart(restart).queuedThreadIds()).toEqual([thread.id])
   })
 
-  it('leaves a thread the agent concluded without answering alone', () => {
+  it('re-queues a thread marked unanswered: the mark tells the reviewer, it never stops delivery', () => {
     const { store, restart } = makeReview()
     const thread = store.createThread(anchor(), 'why the cast here?', null)
     store.send(thread.id)
     store.markUnanswered([thread.id])
 
+    expect(afterRestart(restart).queuedThreadIds()).toEqual([thread.id])
+  })
+
+  it('never re-queues a thread the agent dismissed', () => {
+    const { store, restart } = makeReview()
+    const thread = store.createThread(anchor(), 'nice naming', null)
+    store.send(thread.id)
+    store.addMessage(
+      thread.id,
+      'agent',
+      'praise, nothing to act on',
+      false,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    )
+
     expect(afterRestart(restart).queuedThreadIds()).toEqual([])
+    expect(store.get().threads[0]!.messages.at(-1)!.dismissed).toBe(true)
   })
 
   it('re-queues a follow-up on an addressed thread', () => {
@@ -130,7 +151,7 @@ describe('rehydrateQueue — feedback outlives the process that queued it', () =
     expect(snapshot).toEqual({ kind: 'threads', threadIds: [thread.id] })
   })
 
-  it('downgrades a promised follow-up to unanswered — no live batch is left to conclude it', () => {
+  it('marks a promised follow-up unanswered, and still owes it to the next poll', () => {
     const { store, restart } = makeReview()
     const thread = store.createThread(anchor(), 'why the cast here?', null)
     store.send(thread.id)
@@ -141,9 +162,35 @@ describe('rehydrateQueue — feedback outlives the process that queued it', () =
     rehydrateQueue(restarted, queue)
     const after = restarted.get().threads[0]!
     expect(after.unanswered).toBe(true)
-    expect('awaitingFollowUp' in after).toBe(false)
-    // Owed BY the agent, not by the reviewer — never re-queued for delivery.
-    expect(queue.queuedThreadIds()).toEqual([])
+    // The promise stands beside the mark: it is what keeps the thread owed.
+    expect(after.awaitingFollowUp).toBe(true)
+    // The agent promised the follow-up and never posted it: it goes back in line.
+    expect(queue.queuedThreadIds()).toEqual([thread.id])
+  })
+
+  it('a promised follow-up survives a second restart before any poll', () => {
+    const { store, restart } = makeReview()
+    const thread = store.createThread(anchor(), 'why the cast here?', null)
+    store.send(thread.id)
+    store.addMessage(thread.id, 'agent', 'digging in — back soon', false, undefined, true)
+
+    const first = restart()
+    rehydrateQueue(first, new DeliveryQueue())
+    const second = restart()
+    const queue = new DeliveryQueue()
+    rehydrateQueue(second, queue)
+    expect(queue.queuedThreadIds()).toEqual([thread.id])
+  })
+
+  it('a promised follow-up marked no answer (lapse, end, dead session) is still owed after a restart', () => {
+    const { store, restart } = makeReview()
+    const thread = store.createThread(anchor(), 'why the cast here?', null)
+    store.send(thread.id)
+    store.addMessage(thread.id, 'agent', 'digging in — back soon', false, undefined, true)
+    store.markUnanswered([thread.id])
+
+    expect(store.get().threads[0]!.awaitingFollowUp).toBe(true)
+    expect(afterRestart(restart).queuedThreadIds()).toEqual([thread.id])
   })
 
   it('holds nothing for a review with nothing outstanding', () => {

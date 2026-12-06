@@ -274,6 +274,7 @@ export class ReviewStore {
     suggestedReply?: string,
     prComment?: string,
     by?: string,
+    dismissed = false,
   ): ReviewThread | null {
     return this.update(threadId, ({ unanswered: _answered, needsYou, ...thread }) => {
       const message: ReviewMessage = {
@@ -282,6 +283,7 @@ export class ReviewStore {
         text,
         at: new Date().toISOString(),
         ...(author === 'reviewer' && by ? { by } : {}),
+        ...(author === 'agent' && dismissed ? { dismissed: true as const } : {}),
         ...(author === 'agent' && suggestedReply ? { suggestedReply } : {}),
         ...(author === 'agent' && prComment ? { prComment: { text: prComment } } : {}),
       }
@@ -424,9 +426,10 @@ export class ReviewStore {
     const threads = this.state.threads.map((thread) => {
       if (!wanted.has(thread.id) || !applies(thread)) return thread
       changed = true
-      // Marking unanswered settles the follow-up promise too — "the agent moved
-      // on" and "a follow-up is coming" cannot both be true.
-      const { unanswered: _was, awaitingFollowUp: _promised, ...rest } = thread
+      // The mark leaves a `--more` promise standing: "no answer" tells the
+      // reviewer, and the follow-up is still owed — delivery derives that
+      // from the promise (shared/review.ts `undeliveredThreadIds`).
+      const { unanswered: _was, ...rest } = thread
       return thread.unanswered ? rest : { ...rest, unanswered: true }
     })
     if (!changed) return
@@ -1542,6 +1545,7 @@ function normalizeThread(value: unknown, now: string): ReviewThread | null {
         : {}),
       ...(typeof msg.editedAt === 'string' ? { editedAt: msg.editedAt } : {}),
       ...(by ? { by } : {}),
+      ...(msg.author === 'agent' && msg.dismissed === true ? { dismissed: true as const } : {}),
       ...(github ? { github } : {}),
     })
   }
@@ -1568,11 +1572,8 @@ function normalizeThread(value: unknown, now: string): ReviewThread | null {
     ...(anchoredCommit ? { anchoredCommit } : {}),
     codeChanged: t.codeChanged === true,
     ...(t.unanswered === true ? { unanswered: true } : {}),
-    // Mutually exclusive with `unanswered` — a hand-edited file carrying both
-    // resolves to "the agent moved on".
-    ...(t.awaitingFollowUp === true && t.unanswered !== true
-      ? { awaitingFollowUp: true as const }
-      : {}),
+    // Kept alongside `unanswered`: a promise the agent has not kept is still owed.
+    ...(t.awaitingFollowUp === true ? { awaitingFollowUp: true as const } : {}),
     ...(t.closingNote === true ? { closingNote: true as const } : {}),
     ...(typeof t.sentAt === 'string' ? { sentAt: t.sentAt } : {}),
     // Survives a restart: the agent is owed the word that its replies were cut.

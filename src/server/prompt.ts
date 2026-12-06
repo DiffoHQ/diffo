@@ -355,7 +355,7 @@ function owedNote(owed: number): string {
 /** What a reminder says to do: `REMINDER_MAX` is the queue's, passed in so
  * this module does not import the queue. */
 export function reminderStep(max: number): string {
-  return `Nothing new from the reviewer: these threads were handed to you earlier and have no reply, and the reviewer sees you as stalled on them. ${POLL_FIRST}. Then answer each with \`${CLI_COMMANDS.reply}\`: the answer; or, if the work is still going, \`--more\` with where it stands; or why you will not do it. A thread reminded ${max} times with no reply is shown to the reviewer as "no answer".`
+  return `Nothing new from the reviewer: these threads were handed to you earlier and have no reply, and the reviewer sees you as stalled on them. ${POLL_FIRST}. Then settle each with \`${CLI_COMMANDS.reply}\`: the answer; or, if the work is still going, \`--more\` with where it stands; or, if you will not act on it, \`--dismiss\` with why. A thread reminded ${max} times with no reply is shown to the reviewer as "no answer", and keeps coming back until one of those settles it.`
 }
 
 /** The poll window closed with nothing new. */
@@ -692,7 +692,7 @@ function reviewerNextStep(side: ReviewerSide) {
     idle: (name: string) =>
       `Stop polling: none of your threads waits on an answer. First say what you read: \`${reviewerCommands(name).covered}\`, naming each changed file you did not read (none when you read them all). ${lastWord}.`,
     idleUnanswered: (name: string, n: number) =>
-      `Stop polling: the ${peer} was handed ${n === 1 ? 'a thread of yours' : `${n} of your threads`} more than once and never answered, so no answer is coming on its own. Leave ${n === 1 ? 'it' : 'them'} open: the user sees ${n === 1 ? 'it' : 'them'} marked "no answer" in the review and can send ${n === 1 ? 'it' : 'them'} again. First say what you read: \`${reviewerCommands(name).covered}\`, naming each changed file you did not read (none when you read them all). ${lastWord}; say that ${n === 1 ? 'one' : n} got no answer.`,
+      `Stop polling: the ${peer} was handed ${n === 1 ? 'a thread of yours' : `${n} of your threads`} more than once and never answered, so do not wait on it. Leave ${n === 1 ? 'it' : 'them'} open: the user sees ${n === 1 ? 'it' : 'them'} marked "no answer" in the review, and the ${peer} keeps being handed ${n === 1 ? 'it' : 'them'} until it replies. First say what you read: \`${reviewerCommands(name).covered}\`, naming each changed file you did not read (none when you read them all). ${lastWord}; say that ${n === 1 ? 'one' : n} got no answer.`,
     idleYourMove: (name: string) => {
       const c = reviewerCommands(name)
       return `The threads under "your_move" have an answer you have not acted on: close each with \`${c.resolve}\` or answer it with \`${c.reply}\`. Nothing else of yours waits on an answer, so do not poll again until you have written in one.`
@@ -748,7 +748,9 @@ export const ACK_NEXT_STEP = {
   replyAsked:
     'Handed to the reviewer: the thread waits for their decision, and neither you nor the reviewer agent writes in it until they answer. Their word comes through your poll.',
   replyMore:
-    'Interim reply posted — the reviewer still sees you working on this thread. It stays owed until the follow-up lands as a plain reply (no --more): a thread left on a promise is reminded, then shown to the reviewer as never answered.',
+    'Interim reply posted — the reviewer still sees you working on this thread. It stays owed until the follow-up lands as a plain reply (no --more): a thread left on a promise keeps coming back as a reminder, and the reviewer sees it as never answered.',
+  replyDismissed:
+    'Dismissed — the thread is settled and stops coming back to you. The reviewer sees it marked dismissed with your reason, and may resolve it or write again, which hands it back to you.',
   comment:
     "It's in the review as your comment, labeled as yours — the reviewer replies to take it up, or resolves it.",
   replyPrComment:
@@ -1524,6 +1526,10 @@ ${[...intentContract(threads, D).map((line) => `   ${line}`), ...answeredNote].j
    back") is not an answer — post it with \`--more\` so the reviewer keeps
    seeing you at work on that thread, then post the real answer as a plain
    reply (no \`--more\`): the thread stays owed until that one lands.
+   A thread you will not act on — praise or an FYI that needs no answer, a
+   duplicate of another thread, something out of scope — is settled with
+   \`--dismiss\` and the reason as the message. Never dismiss to clear the
+   queue: the reviewer sees every dismissal and its reason.
    Replies and comment threads render GitHub-flavored markdown, and a
    \`\`\`artifact fence renders a small HTML page you write. Most replies
    need no picture; draw one only when a before/after, a timeline, or numbers
@@ -1545,8 +1551,8 @@ ${[...intentContract(threads, D).map((line) => `   ${line}`), ...answeredNote].j
    a "stop" reaches you mid-work; after you have replied when it would hold
    your turn. A poll only means you are listening. A reply is what settles a
    thread, and every poll result lists under "owed" what you were handed and
-   have not answered; a thread left without a reply is handed to you again,
-   then shown to the reviewer as "no answer".
+   have not answered; a thread left without a reply keeps being handed to
+   you again, and after a few times is shown to the reviewer as "no answer".
 
 Rules:
 

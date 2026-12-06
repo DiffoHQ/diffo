@@ -147,7 +147,7 @@ describe('ThreadRail', () => {
   it('a thread the agent walked away from is your move, not settled history', () => {
     render(<ThreadRail items={threadItems([thread({ id: 'a', unanswered: true })])} />)
     expect(sections()).toEqual(['Your turn 1'])
-    expect(screen.getByText('no answer, the agent moved on')).toBeTruthy()
+    expect(screen.getByText('no answer yet, it goes back to the agent')).toBeTruthy()
   })
 
   it('states what is pending, not just what happened', () => {

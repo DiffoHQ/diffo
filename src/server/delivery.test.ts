@@ -366,8 +366,9 @@ describe('DeliveryQueue', () => {
     expect(q.presence()).toBe('working')
     q.end()
     expect(q.presence()).toBe('waiting')
+    // What it left unanswered goes back in line, ahead of what came after.
     q.enqueueThreads(['t2'])
-    expect(q.take()).toMatchObject({ threadIds: ['t2'] })
+    expect(q.take()).toMatchObject({ threadIds: ['t1', 't2'] })
   })
 })
 
@@ -1321,6 +1322,24 @@ describe('DeliveryQueue quiet polls', () => {
     q.end()
   })
 
+  it('slow reminders for threads past their answer do not keep an unattended agent polling forever', async () => {
+    const q = new DeliveryQueue(10, undefined, {}, { reminderMax: 1, slowReminderMs: 15 })
+    q.enqueueThreads(['t1'])
+    q.confirm(q.take()!, ['t1'])
+    expect(await q.attach()).toBe('reminder')
+    q.confirmReminder(['t1'])
+    // Still within its reminders: the agent is working, never quiet.
+    expect(q.beginPoll(1)).toBe('listen')
+    expect(q.beginPoll(1)).toBe('listen')
+    expect(await q.attach()).toBe('reminder')
+    q.confirmReminder(['t1'])
+    // Past them: that reminder no longer reset the streak, so it stops.
+    expect(q.beginPoll(1)).toBe('quiet')
+    // The thread is still owed for whoever polls next.
+    expect(q.deliveredThreadIds()).toEqual(['t1'])
+    q.end()
+  })
+
   it('a quiet stop releases a cut-off poll still attached, so feedback waits for the next', async () => {
     const q = new DeliveryQueue()
     q.beginPoll(1)
@@ -1427,8 +1446,8 @@ describe('DeliveryQueue — reminders for what the agent never answered', () => 
     q.end()
   })
 
-  it('after the last reminder the thread lapses as unanswered, and the rest of the batch stays', async () => {
-    const q = new DeliveryQueue(15, undefined, {}, { reminderMax: 2 })
+  it('after the last reminder the thread reads no answer, and stays owed', async () => {
+    const q = new DeliveryQueue(15, undefined, {}, { reminderMax: 2, slowReminderMs: 60_000 })
     const closed: { reason: string; threadIds: string[]; unanswered: string[] }[] = []
     q.onBatchClosed((c) => closed.push(c))
     deliver(q, 't1')
@@ -1439,25 +1458,47 @@ describe('DeliveryQueue — reminders for what the agent never answered', () => 
     expect(closed).toEqual([
       expect.objectContaining({ reason: 'lapsed', threadIds: ['t1'], unanswered: ['t1'] }),
     ])
-    expect(q.deliveredThreadIds()).toEqual(['t2'])
+    // Told, never dropped: both are still the agent's to answer.
+    expect(q.deliveredThreadIds()).toEqual(['t1', 't2'])
     expect(q.presence()).toBe('working')
     q.end()
   })
 
-  it('when everything owed lapses, the agent stops reading as working', async () => {
-    const q = new DeliveryQueue(10, undefined, {}, { reminderMax: 1 })
+  it('once everything owed is past its reminders, it keeps coming back at the slow pace', async () => {
+    const q = new DeliveryQueue(10, undefined, {}, { reminderMax: 1, slowReminderMs: 60 })
     const closed: { reason: string }[] = []
     q.onBatchClosed((c) => closed.push(c))
     deliver(q, 't1')
-    void q.attach().then((outcome) => {
-      if (outcome !== 'reminder') return
-      q.confirmReminder(['t1'])
-      void q.attach()
-    })
-    await sleep(40)
+    // Window 1: a reminder. Window 2: marked no answer, and a reminder again.
+    expect(await q.attach()).toBe('reminder')
+    q.confirmReminder(['t1'])
+    expect(await q.attach()).toBe('reminder')
+    q.confirmReminder(['t1'])
     expect(closed.map((c) => c.reason)).toEqual(['lapsed'])
+    expect(q.presence()).toBe('working')
+    // Now the slow window: nothing for a while…
+    let outcome: string | null = null
+    void q.attach().then((o) => (outcome = o))
+    await sleep(30)
+    expect(outcome).toBeNull()
+    // …and then it comes back, still owed. The mark is reported once.
+    await sleep(60)
+    expect(outcome).toBe('reminder')
+    expect(closed.map((c) => c.reason)).toEqual(['lapsed'])
+    expect(q.owed()).toMatchObject([{ threadId: 't1', reminders: 2 }])
+    q.end()
+  })
+
+  it('a reply settles a thread that already reads no answer', async () => {
+    const q = new DeliveryQueue(10, undefined, {}, { reminderMax: 1, slowReminderMs: 60_000 })
+    const closed: { reason: string }[] = []
+    q.onBatchClosed((c) => closed.push(c))
+    deliver(q, 't1')
+    await sleep(35)
+    expect(closed.map((c) => c.reason)).toEqual(['lapsed'])
+    q.agentReplied('t1')
     expect(q.deliveredThreadIds()).toEqual([])
-    expect(q.presence()).toBe('listening')
+    expect(q.presenceDetail()).toMatchObject({ state: 'working', reason: 'replied' })
     q.end()
   })
 
@@ -1590,6 +1631,82 @@ describe('DeliveryQueue — sends made while the agent works', () => {
     expect(q.pendingCount()).toBe(3)
     q.confirm(q.take()!, ['t1', 't2'])
     expect(q.pendingCount()).toBe(1)
+    q.end()
+  })
+})
+
+describe('DeliveryQueue — a delivery is a lease, never a hand-off for good', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+  it('an agent that ends holding threads hands them to the next poll, from any session, at once', async () => {
+    const q = new DeliveryQueue(undefined, undefined, { isAlive: () => true })
+    const closed: { reason: string; unanswered: string[] }[] = []
+    q.onBatchClosed((c) => closed.push(c))
+    q.claimSession(1111)
+    q.enqueueThreads(['t1', 't2'])
+    q.confirm(q.take()!, ['t1', 't2'])
+    q.agentReplied('t1')
+    expect(q.end(1111)).toBe(true)
+    // The reviewer is told it went unanswered…
+    expect(closed).toEqual([expect.objectContaining({ reason: 'ended', unanswered: ['t2'] })])
+    // …and it is waiting in line, not gone.
+    expect(q.queuedThreadIds()).toEqual(['t2'])
+    q.claimSession(2222)
+    expect(q.beginPoll()).toBe('listen')
+    expect(await q.attach()).toBe('data')
+    expect(q.take()).toEqual({ kind: 'threads', threadIds: ['t2'] })
+    q.end()
+  })
+
+  it('a session that dies holding threads hands them to the next poll', async () => {
+    let alive = true
+    const q = new DeliveryQueue(5 * 60_000, 5 * 60_000, {
+      isAlive: (pid) => pid !== 1111 || alive,
+      checkEveryMs: 5,
+    })
+    q.claimSession(1111)
+    q.enqueueThreads(['t1'])
+    q.confirm(q.take()!, ['t1'])
+    alive = false
+    await sleep(25)
+    expect(q.deliveredThreadIds()).toEqual([])
+    expect(q.queuedThreadIds()).toEqual(['t1'])
+    expect(q.presence()).toBe('waiting')
+    // A new agent joins later: its very first poll carries the thread.
+    q.claimSession(2222)
+    expect(await q.attach()).toBe('data')
+    expect(q.take()).toEqual({ kind: 'threads', threadIds: ['t1'] })
+    q.end()
+  })
+
+  it('the same agent coming back after end gets what it left, too', async () => {
+    const q = new DeliveryQueue()
+    q.enqueueThreads(['t1'])
+    q.confirm(q.take()!, ['t1'])
+    q.end()
+    expect(await q.attach()).toBe('data')
+    expect(q.take()).toEqual({ kind: 'threads', threadIds: ['t1'] })
+    q.end()
+  })
+
+  it('a thread the reviewer resolved after the agent left is not handed to anyone', () => {
+    const q = new DeliveryQueue()
+    q.enqueueThreads(['t1'])
+    q.confirm(q.take()!, ['t1'])
+    q.end()
+    q.drop('t1')
+    expect(q.take()).toBeNull()
+  })
+
+  it('a leased thread never wakes a listening poll just by being owed', async () => {
+    const q = new DeliveryQueue(60_000)
+    q.enqueueThreads(['t1'])
+    q.confirm(q.take()!, ['t1'])
+    let outcome: string | null = null
+    void q.attach().then((o) => (outcome = o))
+    await sleep(20)
+    // The agent's background poll keeps listening while it works: no spin.
+    expect(outcome).toBeNull()
     q.end()
   })
 })

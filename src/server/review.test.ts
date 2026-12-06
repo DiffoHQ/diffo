@@ -524,7 +524,7 @@ describe('ReviewStore', () => {
     expect(store.get().threads[0]!.awaitingFollowUp).toBe(true)
   })
 
-  it('markUnanswered settles the promise — moved on and follow-up coming cannot both be true', () => {
+  it('markUnanswered keeps the promise — a follow-up that never came is still owed', () => {
     const store = makeStore(tempRoot())
     const thread = store.createThread(hunkAnchor('h1'), 'why this?', null)
     store.send(thread.id)
@@ -533,7 +533,7 @@ describe('ReviewStore', () => {
     store.markUnanswered([thread.id])
     const after = store.get().threads[0]!
     expect(after.unanswered).toBe(true)
-    expect('awaitingFollowUp' in after).toBe(false)
+    expect(after.awaitingFollowUp).toBe(true)
   })
 
   it('resolving settles the promise along with the thread', () => {
@@ -784,7 +784,7 @@ describe('parseReview', () => {
     expect('role' in parsed!.threads[0]!).toBe(false)
   })
 
-  it('round-trips awaitingFollowUp; unanswered wins when a hand-edited file carries both', () => {
+  it('round-trips awaitingFollowUp, alone or beside unanswered', () => {
     const stored = (extra: Record<string, unknown>) =>
       JSON.stringify({
         threads: [
@@ -800,7 +800,7 @@ describe('parseReview', () => {
     expect(parseReview(stored({ awaitingFollowUp: true }))!.threads[0]!.awaitingFollowUp).toBe(true)
     const both = parseReview(stored({ awaitingFollowUp: true, unanswered: true }))!.threads[0]!
     expect(both.unanswered).toBe(true)
-    expect('awaitingFollowUp' in both).toBe(false)
+    expect(both.awaitingFollowUp).toBe(true)
   })
 
   it('round-trips seenHead and the landed marker, and drops a sha-less marker', () => {

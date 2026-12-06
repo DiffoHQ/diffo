@@ -9569,6 +9569,11 @@ button.sym-def:focus-visible .sym-pv-open {
   color: var(--ink-3);
 }
 
+.cmt-dismissed {
+  color: var(--ink-3);
+  font-style: italic;
+}
+
 .crow-pill-pr {
   display: inline-flex;
   align-items: center;

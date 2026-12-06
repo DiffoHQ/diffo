@@ -136,6 +136,28 @@ describe('parseCliArgs — agent verbs', () => {
     expect(parseCliArgs(['poll', '--more'])).toMatchObject({ kind: 'error' })
   })
 
+  it('reply takes --dismiss, as a whole answer from the author agent; the rest refuse it', () => {
+    expect(parseCliArgs(['reply', 't-1', '--dismiss', '-m', 'duplicate of t-2'])).toMatchObject({
+      kind: 'reply',
+      dismiss: true,
+      more: false,
+      message: 'duplicate of t-2',
+    })
+    expect(parseCliArgs(['reply', 't-1', '--dismiss', '--more', '-m', 'x'])).toMatchObject({
+      kind: 'error',
+    })
+    expect(parseCliArgs(['reply', 't-1', '--dismiss', '--ask', '-m', 'x'])).toMatchObject({
+      kind: 'error',
+    })
+    expect(parseCliArgs(['reply', 't-1', '--as', 'codex', '--dismiss', '-m', 'x'])).toMatchObject({
+      kind: 'error',
+    })
+    expect(parseCliArgs(['comment', 'a.ts', '--dismiss', '-m', 'x'])).toMatchObject({
+      kind: 'error',
+    })
+    expect(parseCliArgs(['reply', 't-1', '-m', 'x'])).not.toHaveProperty('dismiss')
+  })
+
   it('reply takes --ask, as a whole answer; the other verbs refuse it', () => {
     expect(parseCliArgs(['reply', 't-1', '--ask', '-m', 'public or internal?'])).toMatchObject({
       kind: 'reply',

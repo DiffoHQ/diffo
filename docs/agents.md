@@ -80,9 +80,10 @@ One JSON object, discriminated by `status`:
 | --- | --- |
 | `feedback` | Work is waiting. The only status that carries any |
 | `timeout` | The 30-minute cap on this poll closed. Nothing is lost; poll again |
-| `quiet` | Twenty polls in a row brought nothing from the reviewer (timed out, or cut off by the harness). Stop, ask the user whether to keep listening, and re-poll only on a yes; the next poll starts a fresh count |
+| `quiet` | Twenty polls in a row brought nothing from the reviewer (timed out, cut off by the harness, or only the slow reminders for threads long past their answer). Stop, ask the user whether to keep listening, and re-poll only on a yes; the next poll starts a fresh count, and anything still owed comes with it |
 | `superseded` | Another session took the review, or this session started a newer poll of its own. Do not re-poll |
 | `ended` | The agent side detached with `diffo end`. Do not re-poll |
+| `gone` | The agent session this poll was started for has exited. Whatever it owed goes to the next poll; if you are reading it, your session is alive after all: re-poll |
 
 A `feedback` payload:
 
@@ -180,10 +181,12 @@ quietly dropping a thread:
   owed threads return as a `kind: "reminder"` payload, in full, because the likeliest
   reason for the silence is a session that lost their text. Edits in the working
   tree read as the agent at work and push that back, for up to **15 minutes**.
-- **After 3 reminders the review stops waiting.** One more silent window and the
-  thread reads *no answer*, and the reviewer can send it again. A thread the agent
-  decided not to act on still needs a reply saying so: a reason is an answer and
-  silence is not.
+- **After 3 reminders the reviewer is told, and the thread keeps coming back.** One
+  more silent window and the thread reads *no answer*, but it stays owed: it is
+  handed over again every **15 minutes** until the agent replies, dismisses it, or
+  the reviewer resolves it. A thread the agent decided not to act on is settled with
+  `diffo reply <id> --dismiss --message "<why>"`: a reason is an answer and silence
+  is not.
 - **Owed threads alone never end a poll.** Only new feedback, a reminder whose clock
   ran out, the poll window, or a detach does. Otherwise every poll would return at
   once and the agent would spin on its own debts.
@@ -191,10 +194,11 @@ quietly dropping a thread:
 A reviewer agent's thread follows the same rule as the human's. Its reviewer keeps
 waiting through the reminders, and leaves once the thread reads *no answer*.
 
-A batch also ends when the agent runs `diffo end`, or when its session dies.
-Whatever was still owed is recorded as unanswered. When another session takes the
-review over, what the first one still owed goes to the newcomer in full: it never
-saw those threads.
+A delivery is a **lease**, not a hand-off for good. A batch also ends when the agent
+runs `diffo end`, or when its session dies: whatever was still owed reads *no answer*
+and goes back in line, so the next poll, from any session, gets it at once. When
+another session takes the review over, what the first one still owed goes to the
+newcomer in full the same way: it never saw those threads.
 
 ### What an ack says about polling
 

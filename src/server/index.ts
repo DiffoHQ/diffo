@@ -317,9 +317,11 @@ export function createApp(
   const app = new Hono()
 
   if (review && queue) {
-    // Threads that left the agent's hands with no reply: it detached, its
-    // session died, or the reminders ran out on them. The review stops waiting
-    // on them and says so. A thread the agent is merely slow on is not here:
+    // Threads with no reply that the reviewer is told about: the agent
+    // detached, its session died, or the reminders ran out on them. The mark
+    // never stops delivery: a lapsed thread stays owed and reminded, and an
+    // ended or gone batch's threads go back in line. A thread the agent is
+    // merely slow on is not here:
     // a new poll closes nothing, and the queue reminds the agent itself
     // (delivery.ts `stallRanOut`), a reviewer agent's thread and the human's alike.
     queue.onBatchClosed((closed) => {
@@ -1524,6 +1526,18 @@ export function createApp(
       if (asking && body?.more === true) {
         return c.json({ error: '--ask is a whole answer; drop --more' }, 400)
       }
+      // A dismissal is the agent's whole word on the thread: not a promise of
+      // more, and not a question for the human.
+      const dismissing = body?.dismiss === true
+      if (dismissing && (body?.more === true || asking)) {
+        return c.json(
+          { error: `--dismiss is a whole answer; drop ${asking ? '--ask' : '--more'}` },
+          400,
+        )
+      }
+      if (dismissing && answered.state === 'resolved') {
+        return c.json({ error: 'this thread is resolved; there is nothing to dismiss' }, 409)
+      }
       const art = checkArtifacts(text).errors
       if (art.length > 0) return c.json({ error: art.join('; ') }, 400)
       // Refresh the OWNER's clock, never retarget it: a reply from a second session
@@ -1547,6 +1561,8 @@ export function createApp(
         more,
         parseSuggestedReply(body?.suggestedReply),
         prComment,
+        undefined,
+        dismissing,
       )
       if (!thread) return c.json({ error: 'no such thread' }, 404)
       if (waitedMs !== null) review.annotateAgentReplies([thread.id], waitedMs)
@@ -2279,6 +2295,17 @@ export function createApp(
           }
           const outcome = await attach
           if (outcome === 'gone') {
+            await s.write(
+              JSON.stringify({
+                status: 'gone',
+                message:
+                  'this poll outlived the agent session it was started for, so it is released. ' +
+                  'Whatever that session owed goes to the next poll.',
+                next_step:
+                  'If you are reading this, your session is still alive: run `diffo poll` again ' +
+                  'to pick the review back up, and the threads you owed come with it.',
+              }),
+            )
             return
           }
           if (outcome === 'replaced') {
@@ -3480,9 +3507,10 @@ export function markDevIndex(html: string, isDev: boolean): string {
 }
 
 export function rehydrateQueue(review: ReviewStore, queue: DeliveryQueue): void {
-  // A follow-up promised before the restart has no live batch left to conclude
-  // it — downgrade to unanswered so the UI stops waiting. Self-healing: the
-  // follow-up that does arrive clears the mark like any reply.
+  // A follow-up promised before the restart (`--more`) has no live batch left
+  // to conclude it — mark it unanswered so the UI says so. The promise stands,
+  // so it goes back in line with the rest; the re-delivery, or the follow-up
+  // itself, clears the mark.
   const promised = review
     .get()
     .threads.filter((t) => t.awaitingFollowUp === true)
