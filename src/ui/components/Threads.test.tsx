@@ -168,11 +168,36 @@ describe('ThreadCard', () => {
     expect(screen.queryByText(/queued/)).toBeNull()
   })
 
-  it('a thread the agent walked away from says so, and stops waiting', () => {
+  it('a thread the agent walked away from says so, and that it goes back to the agent', () => {
     render(<ThreadCard thread={thread({ state: 'sent', unanswered: true })} actions={actions()} />)
-    expect(screen.getByText(/no answer, the agent moved on/)).toBeTruthy()
-    expect(screen.getByText(/Send it again, or resolve it/)).toBeTruthy()
+    expect(screen.getByText(/no answer yet, it goes back to the agent/)).toBeTruthy()
+    expect(
+      screen.getByText(/keeps going back to the agent until it answers or dismisses it/),
+    ).toBeTruthy()
     expect(document.querySelector('.pending-dots')).toBeNull()
+  })
+
+  it('an agent reply that dismissed the thread says so beside its time', () => {
+    render(
+      <ThreadCard
+        thread={thread({
+          state: 'sent',
+          messages: [
+            { id: 'm1', author: 'reviewer', text: 'nice naming', at: '2026-08-03T00:00:00Z' },
+            {
+              id: 'm2',
+              author: 'agent',
+              text: 'praise, nothing to act on',
+              at: '2026-08-03T00:01:00Z',
+              dismissed: true,
+            },
+          ],
+        })}
+        actions={actions()}
+      />,
+    )
+    expect(document.querySelector('.cmt-dismissed')!.textContent).toContain('dismissed')
+    expect(screen.getByText('praise, nothing to act on')).toBeTruthy()
   })
 
   it('re-sending an unanswered thread puts it back in line, not in the dead end', () => {
@@ -1443,10 +1468,8 @@ describe('ThreadCard — reviewer agents', () => {
     )
     // Not "With the agent": nobody is working on it.
     expect(document.querySelector('.chip')!.textContent).toBe('No answer')
-    expect(screen.getByText(/no answer, the agent moved on/)).toBeTruthy()
-    expect(
-      screen.getByText(/Reply to send it to the agent again.*codex's point can go/),
-    ).toBeTruthy()
+    expect(screen.getByText(/no answer yet, it goes back to the agent/)).toBeTruthy()
+    expect(screen.getByText(/keeps going back to the agent.*codex's point can go/)).toBeTruthy()
   })
 
   it('a stopped thread asks for you, and your reply or resolve is how it moves', () => {

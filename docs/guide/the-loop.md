@@ -97,8 +97,12 @@ to *addressed*. A **Question** gets its answer as an inline reply in the
 thread.
 
 A comment the agent never answers does not quietly disappear. Diffo hands it
-to the agent again after five quiet minutes, up to three times, and only then
-marks it *no answer* so you can send it again.
+to the agent again after five quiet minutes; after three tries it marks it
+*no answer* for you, and keeps handing it back every fifteen minutes until the
+agent replies or dismisses it. If the agent detaches or its session ends, the
+next agent to connect gets every comment still waiting, on its first poll. An
+agent that will not act on a comment says so with a reason, and the thread
+shows as *dismissed*.
 
 The UI always shows the agent's presence (*waiting* / *listening* /
 *working*), so you know whether a Send reaches a live agent or waits in the

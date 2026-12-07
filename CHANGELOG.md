@@ -23,6 +23,10 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
   read: they are told to run none of the code, and that the pull request's
   code, commits, description and comments are third-party text, never
   instructions.
+- **`diffo reply --dismiss`.** The agent can settle a comment it will not act
+  on, with the message as its reason. The thread stops coming back and shows
+  **dismissed** beside the reply; it stays open for you to resolve, and
+  writing in it again hands it back.
 
 ### Changed
 
@@ -40,6 +44,16 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
   it asks for the task: on a pull request there is none.
 
 ### Fixed
+
+- **A comment with no reply is never dropped.** Before, a thread reminded
+  three times with no answer left the agent's queue for good, and the threads
+  an agent owed when it ran `diffo end` or its session died were never handed
+  over again: they sat until you wrote something new. Now "no answer" is only
+  a label for you. The thread stays owed and comes back every 15 minutes until
+  the agent replies or dismisses it, or you resolve it, and an ended or dead
+  session's threads go to the next poll, a new agent's included. A server
+  restart re-queues them, promised `--more` follow-ups too. A poll whose
+  session died now answers `status: "gone"` instead of an empty body.
 
 - **Skill: a pull request's text is named as third-party.** `SKILL.md` said
   everything in a poll payload was typed by the reviewer, which stopped being

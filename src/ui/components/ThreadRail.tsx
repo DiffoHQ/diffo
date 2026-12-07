@@ -184,7 +184,7 @@ function stateLine(item: ThreadItem): string {
       if (item.outcome === 'changed') return 'changed the code, no reply'
       return item.answer ?? 'answered'
     case 'unanswered':
-      return 'no answer, the agent moved on'
+      return 'no answer yet, it goes back to the agent'
     case 'proposed':
       return 'from the agent: reply or resolve'
     case 'agent':

@@ -178,11 +178,16 @@ changeset has nowhere to anchor, so that one stays quoted prose.
 - **Batches.** A delivery opens a batch, and a later one joins it. A poll never closes
   one: polling means *listening*, and only a reply takes a thread off the clock. A batch
   ends when every thread is answered, on `end`, or when the session dies; whatever was
-  still owed then is reported as `unanswered` and the `ReviewStore` records it.
+  still owed then is reported as `unanswered`, the `ReviewStore` records it, and it
+  goes back in line for the next poll. A delivery is a lease on the thread, never a
+  hand-off for good.
 - **Reminders.** One stall window (5 minutes, pushed back by edits in the tree) with no
   reply puts a strike on each owed thread and hands them to the agent again, waking a
-  listening poll. After `REMINDER_MAX` reminders the thread lapses as unanswered. Owed
-  threads alone never resolve a poll; only a clock that ran out does.
+  listening poll. After `REMINDER_MAX` reminders the thread is marked unanswered but
+  stays owed, and the window stretches to `SLOW_REMINDER_MS` (15 minutes) once every
+  owed thread is that far gone. Only a reply (plain, or `--dismiss`) or the reviewer
+  resolving it ends a thread's turn with the agent. Owed threads alone never resolve
+  a poll; only a clock that ran out does.
 - **Coalescing.** A send made while a batch is open is held for a few quiet seconds
   before it wakes the poll, so a burst is one interrupt. A finish is never held.
 - **Presence,** derived from all of the above, with a 5-minute stall threshold and a
@@ -190,8 +195,10 @@ changeset has nowhere to anchor, so that one stays quoted prose.
   state.
 
 The queue is **not** persisted. It's rebuilt on startup by `rehydrateQueue`, which derives
-what's owed from the threads themselves: handed over, not already ruled unanswered, not
-withheld, and the reviewer spoke last, sorted by `sentAt`. Derived rather than remembered
+what's owed from the threads themselves: handed over, not withheld, not stopped for the
+human, and the agent owes the next word (the reviewer spoke last, or the agent's last
+reply was a `--more` promise), sorted by `sentAt`. A thread marked unanswered is still
+owed: the mark is for the reviewer, never a reason to stop delivering. Derived rather than remembered
 means a restart cannot drop feedback nobody collected.
 
 ## Process lifecycle

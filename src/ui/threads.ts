@@ -35,7 +35,7 @@ export function threadTurn(thread: ReviewThread): Turn {
   // follow-up you are sitting on, and the card shows the unsent reply either way.
   // A `--more` reply is a promise, not an answer: the agent still holds the turn.
   if (thread.messages.at(-1)?.author === 'agent') {
-    if (thread.awaitingFollowUp === true) return 'agent'
+    if (thread.awaitingFollowUp === true) return thread.unanswered ? 'unanswered' : 'agent'
     // An answer to a reviewer agent is that reviewer's to judge, not yours.
     return betweenAgents(thread) ? 'reviewer' : 'yours'
   }

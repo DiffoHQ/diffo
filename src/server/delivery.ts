@@ -47,9 +47,15 @@ export const ARRIVE_GRACE_MS = 5 * 60_000
 export const OUTLINE_STALL_MS = 3 * 60_000
 
 /** How many times an owed thread is handed to the agent again (one per stall
- * window with no reply) before the review stops waiting on it and says "no
- * answer". */
+ * window with no reply) before the reviewer is shown "no answer". The thread
+ * is never dropped for it: it stays owed, and is handed over again every
+ * `SLOW_REMINDER_MS` until the agent replies, dismisses it, or the reviewer
+ * resolves it. */
 export const REMINDER_MAX = 3
+
+/** The stall window once every owed thread has had its `REMINDER_MAX`
+ * reminders: still handed over again, only less often. */
+export const SLOW_REMINDER_MS = 15 * 60_000
 
 /** Edits in the working tree read as the agent at work and push the stall
  * clock back, but never past this from the clock's start: a tree that never
@@ -74,10 +80,13 @@ export const REPLIED_MOMENT_MS = 3_000
 export const QUIET_POLL_LIMIT = 20
 
 /**
- * Why threads left the agent's hands: every one got its reply (`answered`),
- * the reminders ran out on the ones named (`lapsed`: the rest of the batch
- * stays open), the agent detached (`ended`), or its session died (`gone`).
- * A new poll is never a reason: listening and being done are separate facts.
+ * Why a batch closed, or part of one: every thread got its reply (`answered`),
+ * the reminders ran out on the ones named (`lapsed`: they read as "no answer"
+ * but stay owed, so nothing leaves the agent's hands), the agent detached
+ * (`ended`), or its session died (`gone`). After `ended` and `gone` whatever
+ * was unanswered goes back in line for the next poll, from any session: a
+ * delivery is a lease, never a hand-off for good. A new poll is never a
+ * reason: listening and being done are separate facts.
  */
 export type BatchCloseReason = 'answered' | 'lapsed' | 'ended' | 'gone'
 
@@ -113,6 +122,8 @@ export interface QueueTuning {
   coalesceMaxMs?: number
   repliedMomentMs?: number
   reminderMax?: number
+  /** Overrides `SLOW_REMINDER_MS`. */
+  slowReminderMs?: number
   editCapMs?: number
 }
 
@@ -296,6 +307,14 @@ export class DeliveryQueue {
       closedAt: Date.now(),
       reason,
     }
+    // The agent left (detached, or its session died) holding threads it never
+    // answered: its lease on them ends, and they go back in line for the next
+    // poll, whichever session makes it. Without this a new agent joins a
+    // review whose open threads nobody will ever hand it.
+    if (reason === 'ended' || reason === 'gone') {
+      const bucket = this.bucket()
+      for (const id of closed.unanswered) bucket.threads.add(id)
+    }
     this.batch = null
     this.deliveredAt.clear()
     this.strikes.clear()
@@ -315,7 +334,7 @@ export class DeliveryQueue {
 
   /**
    * Nothing is owed any more (the last reply landed, or the last owed thread
-   * was dropped or lapsed): the agent stops reading as working on a batch, and
+   * was dropped): the agent stops reading as working on a batch, and
    * whatever was held back so as not to interrupt it goes now.
    */
   private settle(): void {
@@ -559,35 +578,37 @@ export class DeliveryQueue {
   private armStall(fresh = true): void {
     this.clearStall()
     if (fresh) this.stallOrigin = Date.now()
+    const windowMs = this.allLapsed()
+      ? (this.tuning.slowReminderMs ?? SLOW_REMINDER_MS)
+      : this.stallAfterMs
     const timer = setTimeout(() => {
       this.stallTimer = null
       if (!this.awaitingReply) return
       this.stallRanOut()
-    }, this.stallAfterMs)
+    }, windowMs)
     timer.unref?.()
     this.stallTimer = timer
   }
 
   /**
-   * A whole window passed with no reply. Each owed thread takes a strike. One
-   * that already has `REMINDER_MAX` is given up on: the review says "no
-   * answer" and stops waiting. The rest are owed a reminder, which wakes a
-   * listening poll now and otherwise waits for the next one. The clock starts
-   * over either way, so a thread nobody ever answers still ends, poll or no poll.
+   * A whole window passed with no reply: the agent's lease on what it owes ran
+   * out. Each owed thread takes a strike and is owed a reminder, which wakes a
+   * listening poll now and otherwise waits for the next one. A thread that
+   * already has `REMINDER_MAX` is shown to the reviewer as "no answer", once —
+   * but it stays owed: it is handed over again, every `SLOW_REMINDER_MS` once
+   * every owed thread is that far gone, until a reply or a dismiss settles it
+   * or the reviewer resolves it. Nothing the reviewer sent is ever dropped.
    */
   private stallRanOut(): void {
+    if (this.deliveredAt.size === 0) return
     const max = this.tuning.reminderMax ?? REMINDER_MAX
     const lapsed: string[] = []
     for (const id of this.deliveredAt.keys()) {
       const strikes = this.strikes.get(id) ?? 0
-      if (strikes >= max) lapsed.push(id)
-      else this.strikes.set(id, strikes + 1)
+      if (strikes === max) lapsed.push(id)
+      this.strikes.set(id, strikes + 1)
     }
     if (lapsed.length > 0) this.lapse(lapsed)
-    if (this.deliveredAt.size === 0) {
-      this.notify()
-      return
-    }
     this.stalled = true
     this.reminderDue = true
     this.armStall()
@@ -595,29 +616,27 @@ export class DeliveryQueue {
     this.notify()
   }
 
-  /** The reminders ran out on these threads: they leave the agent's hands as
-   * unanswered. The batch stays open for whatever else is still owed. */
+  /** The reminders ran out on these threads: the reviewer is told they got no
+   * answer. They stay owed and on the clock — only the reminders slow down. */
   private lapse(threadIds: string[]): void {
-    const batch = this.batch
-    for (const id of threadIds) {
-      this.deliveredAt.delete(id)
-      this.strikes.delete(id)
-      this.remindersSent.delete(id)
-    }
     const closed: BatchClosed = {
       threadIds,
       unanswered: threadIds,
-      deliveredAt: batch?.deliveredAt ?? Date.now(),
+      deliveredAt: this.batch?.deliveredAt ?? Date.now(),
       closedAt: Date.now(),
       reason: 'lapsed',
     }
-    if (batch) batch.threadIds = batch.threadIds.filter((id) => !threadIds.includes(id))
-    if (this.deliveredAt.size === 0) {
-      this.batch = null
-      this.clearBatchWatch()
-      this.settle()
-    }
     for (const listener of this.batchListeners) listener(closed)
+  }
+
+  /** Every owed thread has had its reminders: the clock runs at the slow pace. */
+  private allLapsed(): boolean {
+    if (this.deliveredAt.size === 0) return false
+    const max = this.tuning.reminderMax ?? REMINDER_MAX
+    for (const id of this.deliveredAt.keys()) {
+      if ((this.strikes.get(id) ?? 0) <= max) return false
+    }
+    return true
   }
 
   /**
@@ -1028,8 +1047,10 @@ export class DeliveryQueue {
    */
   beginPoll(limit: number = QUIET_POLL_LIMIT): 'listen' | 'quiet' {
     // An agent working a batch polls to listen while it works: those polls are
-    // not the reviewer going quiet.
-    if (!this.hasPending() && !this.awaitingReply && this.quietPolls >= limit) {
+    // not the reviewer going quiet. Once everything it owes is past its
+    // reminders it is not working them either, so the streak counts again.
+    const idle = !this.awaitingReply || this.allLapsed()
+    if (!this.hasPending() && idle && this.quietPolls >= limit) {
       this.wentQuiet()
       return 'quiet'
     }
@@ -1163,7 +1184,9 @@ export class DeliveryQueue {
 
   /** The reminder for these threads was fully written to a poll. */
   confirmReminder(threadIds: readonly string[]): void {
-    this.quietPolls = 0
+    // A slow-pace reminder is not the reviewer speaking: it must not keep an
+    // unattended agent polling forever. The threads stay owed for the next one.
+    if (!this.allLapsed()) this.quietPolls = 0
     this.reminderDue = false
     for (const id of threadIds) {
       if (this.deliveredAt.has(id)) {

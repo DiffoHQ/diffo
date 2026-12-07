@@ -203,7 +203,9 @@ The loop:
    pictures (${PICTURE.pick}). A reply that only promises a
    follow-up ("I'll investigate and report back") goes out with \`--more\`, so
    the reviewer keeps seeing you at work, and the real answer follows as a
-   plain reply: the thread stays owed until it does.
+   plain reply: the thread stays owed until it does. A thread you will not
+   act on (an FYI, a duplicate, out of scope) is settled with \`--dismiss\`
+   and the reason as the message; never dismiss just to clear what you owe.
 7. Comment (sparingly): \`diffo comment [<file>] [--line <n>] -m "<text>"\`
    starts a thread in your voice: a concern, or context that helps the read.
    When a reply or comment of yours ends in a decision that is the
@@ -219,8 +221,10 @@ The loop:
    \`owed\` what you were handed and have not answered, and every command's
    ack says whether a poll is listening right now: follow that line, and
    never start a second poll beside one that is. A thread left with no reply
-   is handed to you again as a \`"kind": "reminder"\` payload, ${REMINDER_MAX} times, and
-   is then shown to the reviewer as "no answer".
+   is handed to you again as a \`"kind": "reminder"\` payload; after ${REMINDER_MAX} it is
+   shown to the reviewer as "no answer", and it still keeps coming back until
+   you reply or dismiss it. Feedback is never dropped: if you detach or your
+   session ends, what you owed goes to the next agent's first poll.
 9. Detach: run \`diffo end\` when the review is over or the user moves on.
 
 Rules:
@@ -602,7 +606,7 @@ Examples:
   diffo poll`,
   reply: `diffo reply: post a reply to a review thread
 
-Usage: diffo reply <threadId> --message "<text>" [--ask] [--suggest-reply "<one line>"] [--pr-comment "<text>"]
+Usage: diffo reply <threadId> --message "<text>" [--more | --dismiss | --ask] [--suggest-reply "<one line>"] [--pr-comment "<text>"]
        … | diffo reply <threadId>            (long replies: pipe on stdin)
        diffo reply <threadId> --as <name> …  (as a reviewer agent: help reviewer)
 
@@ -612,6 +616,10 @@ re-run a reply that succeeded.
 reply on this thread is promised. The reviewer keeps seeing the thread as
 "with the agent" until your next plain reply; going quiet instead marks it
 unanswered.
+--dismiss settles a thread you will not act on: the message is the reason
+(an FYI that needs no answer, a duplicate, out of scope). The reviewer sees
+the thread marked dismissed with your reason, and writing in it again hands
+it back to you. Without a reply or a dismiss, a thread keeps coming back.
 --ask, in a reviewer agent's thread only, hands the thread to the human
 reviewer for a decision: what the product should do, a trade-off, a risk
 only they can accept, a disagreement you cannot settle. Say the question,
@@ -1027,6 +1035,8 @@ export type CliCommand =
       threadId: string
       message: string | null
       more: boolean
+      /** The agent declines to act on the thread; the message says why. */
+      dismiss?: true
       /** Hands a reviewer agent's thread to the human for a decision. */
       ask?: true
       suggestReply: string | null
@@ -1720,6 +1730,7 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
         line: { type: 'string' },
         title: { type: 'string' },
         more: { type: 'boolean' },
+        dismiss: { type: 'boolean' },
         ask: { type: 'boolean' },
         'suggest-reply': { type: 'string' },
         'pr-comment': { type: 'string' },
@@ -1751,6 +1762,7 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
   if (as !== undefined) {
     const authorOnly = [
       values.more ? '--more' : null,
+      values.dismiss ? '--dismiss' : null,
       suggestReply !== undefined ? '--suggest-reply' : null,
       prComment !== undefined ? '--pr-comment' : null,
       values.title !== undefined ? '--title' : null,
@@ -1822,6 +1834,15 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
   if (values.ask && values.more) {
     return { kind: 'error', message: '--ask is a whole answer; drop --more' }
   }
+  if (values.dismiss && verb !== 'reply') {
+    return { kind: 'error', message: `'${verb}' takes no --dismiss` }
+  }
+  if (values.dismiss && (values.more || values.ask)) {
+    return {
+      kind: 'error',
+      message: `--dismiss is a whole answer; drop ${values.ask ? '--ask' : '--more'}`,
+    }
+  }
 
   if (suggestReply !== undefined) {
     if (verb !== 'reply' && verb !== 'comment') {
@@ -1890,6 +1911,7 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
       threadId,
       message: values.message ?? null,
       more: values.more === true,
+      ...(values.dismiss ? { dismiss: true as const } : {}),
       ...(values.ask ? { ask: true as const } : {}),
       suggestReply: suggestReply?.trim() ?? null,
       prComment: prComment?.trim() ?? null,

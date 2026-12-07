@@ -260,15 +260,13 @@ describe('reviewer agents — a thread the author agent leaves unanswered', () =
     expect(review.get().threads[0]!.unanswered).toBeUndefined()
   })
 
-  it('gives up after the last reminder, and tells the reviewer why it is leaving', async () => {
+  it('marks no answer after the last reminder, keeps reminding, and tells the reviewer why it is leaving', async () => {
     const { app, review } = setup({ stallMs: 25, reminderMax: 2, pollMaxMs: 200 })
     const thread = await comment(app, 'codex')
     expect((await authorPoll(app)).threadIds).toEqual([thread.id])
     for (let i = 0; i < 2; i++) expect((await authorPoll(app)).kind).toBe('reminder')
-    // The next poll finds nothing: the thread is marked, not handed over.
-    expect((await authorPoll(app)) as unknown as { status: string }).toMatchObject({
-      status: 'timeout',
-    })
+    // The next window marks it — and hands it over again: it is never dropped.
+    expect((await authorPoll(app)).kind).toBe('reminder')
     expect(review.get().threads[0]!.unanswered).toBe(true)
 
     const payload = await reviewerPoll(app, 'codex')
@@ -305,10 +303,13 @@ describe('reviewer agents — a thread the author agent leaves unanswered', () =
     expect(again.kind).toBe('reminder')
     expect(again.threadIds).toEqual([mine.id])
     expect(review.get().threads[0]!.unanswered).toBeUndefined()
+    // Past the last reminder: marked no answer, and handed over once more.
+    expect((await authorPoll(app)).kind).toBe('reminder')
+    expect(review.get().threads[0]!.unanswered).toBe(true)
+    // Then the slow pace: this poll window passes with nothing.
     expect((await authorPoll(app)) as unknown as { status: string }).toMatchObject({
       status: 'timeout',
     })
-    expect(review.get().threads[0]!.unanswered).toBe(true)
   })
 
   it('a thread its reviewer closed is never reminded', async () => {

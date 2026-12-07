@@ -990,11 +990,12 @@ function artifactPreflight(verb: string, texts: string[]): Record<string, unknow
 }
 
 if (command.kind === 'reply') {
-  if (command.message === null && process.stdin.isTTY) {
-    fail('reply needs a message: pass --message "<text>" or pipe it on stdin')
-  }
+  const needs = command.dismiss
+    ? 'reply --dismiss needs the reason: pass --message "<why you are not acting on it>" or pipe it on stdin'
+    : 'reply needs a message: pass --message "<text>" or pipe it on stdin'
+  if (command.message === null && process.stdin.isTTY) fail(needs)
   const message = (command.message ?? (await readStdin())).trim()
-  if (!message) fail('reply needs a message: pass --message "<text>" or pipe it on stdin')
+  if (!message) fail(needs)
   const art = artifactPreflight('reply', [message])
   const port = await requireServer()
   if (command.as !== undefined) {
@@ -1025,6 +1026,7 @@ if (command.kind === 'reply') {
       author: 'agent',
       text: message,
       ...(command.more ? { more: true } : {}),
+      ...(command.dismiss ? { dismiss: true } : {}),
       ...(command.ask ? { ask: true } : {}),
       ...(command.suggestReply ? { suggestedReply: command.suggestReply } : {}),
       ...(command.prComment ? { prComment: command.prComment } : {}),
@@ -1044,14 +1046,17 @@ if (command.kind === 'reply') {
       ...art,
       ...(command.prComment ? { prComment: 'suggested' } : {}),
       ...(command.ask ? { asked: true } : {}),
+      ...(command.dismiss ? { dismissed: true } : {}),
       next_step: ackStep(
         command.ask
           ? ACK_NEXT_STEP.replyAsked
-          : command.more
-            ? ACK_NEXT_STEP.replyMore
-            : command.prComment
-              ? ACK_NEXT_STEP.replyPrComment
-              : ACK_NEXT_STEP.reply,
+          : command.dismiss
+            ? ACK_NEXT_STEP.replyDismissed
+            : command.more
+              ? ACK_NEXT_STEP.replyMore
+              : command.prComment
+                ? ACK_NEXT_STEP.replyPrComment
+                : ACK_NEXT_STEP.reply,
         await agentState(port),
       ),
     }),
