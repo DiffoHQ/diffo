@@ -1451,8 +1451,11 @@ export function ReadingPane({
       frame = 0
       const { files, controls, viewed } = sweepRef.current
       if (!controls?.hideReviewed || controls.pinned.size === 0) return
+      // "Above" is above the pane's own bar, or — the bar docked in the shell's
+      // top bar — above the pane's top. Never the pane's bottom: that would
+      // retire a file the moment it is fully on screen, a thread jump included.
       const bar = pane.querySelector('.pane-bar')
-      const edge = (bar ?? pane).getBoundingClientRect().bottom
+      const edge = bar ? bar.getBoundingClientRect().bottom : pane.getBoundingClientRect().top
       for (const file of files) {
         if (!controls.pinned.has(file.path)) continue
         if (!isFileViewed(file, viewed)) continue
