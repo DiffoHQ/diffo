@@ -787,6 +787,55 @@ describe('ReadingPane — the pane bar', () => {
       expect(swept).toEqual([])
       restore()
     })
+
+    // The app docks the bar in its top bar, so the pane has none of its own: the
+    // edge is the pane's top. Measured against its bottom, a file a thread jump
+    // just pinned on screen was retired before the reviewer could read the thread.
+    describe('with the bar docked elsewhere', () => {
+      function stubDocked(sectionBottom: number) {
+        const real = Element.prototype.getBoundingClientRect
+        Element.prototype.getBoundingClientRect = function () {
+          if (this.classList.contains('reading-pane')) {
+            return { top: 50, bottom: 800, height: 750 } as DOMRect
+          }
+          if (this.classList.contains('file-section')) {
+            return { bottom: sectionBottom, height: 200 } as DOMRect
+          }
+          return real.call(this)
+        }
+        return () => {
+          Element.prototype.getBoundingClientRect = real
+        }
+      }
+
+      function sweepAt(sectionBottom: number): string[] {
+        const restore = stubDocked(sectionBottom)
+        const swept: string[] = []
+        const { container } = render(
+          <ReadingPane
+            files={[file]}
+            viewed={readAll}
+            controls={controls({
+              barElsewhere: true,
+              pinned: new Set([file.path]),
+              onSweep: (p) => swept.push(p),
+            })}
+          />,
+        )
+        expect(container.querySelector('.reading-pane .pane-bar')).toBeNull()
+        fireEvent.scroll(container.querySelector('.reading-pane')!)
+        restore()
+        return swept
+      }
+
+      it('keeps a read file that is fully on screen', () => {
+        expect(sweepAt(400)).toEqual([])
+      })
+
+      it('retires it once it has scrolled above the pane', () => {
+        expect(sweepAt(10)).toEqual([file.path])
+      })
+    })
   })
 })
 
