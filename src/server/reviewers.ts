@@ -262,8 +262,9 @@ type Standing =
   | { kind: 'news'; unseen: ReviewMessage[] }
   /** Stopped for the human and it has not been told yet. */
   | { kind: 'stopped'; unseen: ReviewMessage[] }
-  /** An answer is still owed to it: the author agent's, or the human's while
-   * they hold the thread (an unsent reply, or a reopen). */
+  /** An answer is still owed to it: the author agent's (to it, or to the
+   * human's word in the thread), or the human's while they hold the thread
+   * (an unsent reply, or a reopen). */
   | { kind: 'waiting' }
   /** It has the answer and has neither replied nor closed the thread. */
   | { kind: 'yours' }
@@ -296,6 +297,12 @@ function standingOf(thread: ReviewThread, name: string): Standing {
   // agent went quiet on it, which the no-answer mark says (it keeps the promise
   // so the thread stays owed, but the reviewer has nothing to wait for).
   if (thread.awaitingFollowUp && !thread.unanswered) return { kind: 'waiting' }
+  // The human's word here is the author agent's to answer, and one answer is
+  // enough: handed it at once, the reviewer agent would answer it too, in the
+  // same minute. It gets their word with that answer instead, and judges both.
+  // Unless the author agent went quiet on it: then nothing is coming to wait for.
+  const last = thread.messages.at(-1)
+  if (last && isHumanMessage(last) && !thread.unanswered) return { kind: 'waiting' }
   if (unseen.length > 0) return { kind: 'news', unseen }
   if (thread.messages.at(-1)?.by !== name) return { kind: 'yours' }
   return thread.unanswered ? { kind: 'unanswered' } : { kind: 'waiting' }

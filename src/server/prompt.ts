@@ -674,14 +674,14 @@ function reviewerNextStep(side: ReviewerSide) {
       return `Delivered to the ${peer}. ${roundsLeft > 0 ? `You may write in this thread ${roundsLeft} more ${roundsLeft === 1 ? 'time' : 'times'} before it stops and goes to the human.` : 'That was your last word here: after the answer the thread stops and goes to the human.'} Run \`${c.poll}\` again for the answer (${REVIEWER_POLL_STANCE}).`
     },
     asked: (name: string) =>
-      `Handed to the human: the thread waits for their decision, and the ${peer} is not handed it meanwhile. Their answer reaches you through \`${reviewerCommands(name).poll}\`. Go on with your other threads, then run it (${REVIEWER_POLL_STANCE}).`,
+      `Handed to the human: the thread waits for their decision, and the ${peer} is not handed it meanwhile. Their answer goes to the ${peer} first, and reaches you with its reply through \`${reviewerCommands(name).poll}\`. Go on with your other threads, then run it (${REVIEWER_POLL_STANCE}).`,
     resolve: (name: string) => {
       const c = reviewerCommands(name)
       return `Closed, and the review shows it as closed by you. Run \`${c.poll}\` again if other threads of yours still wait on an answer; it says so at once when none does.`
     },
     poll: (name: string) => {
       const c = reviewerCommands(name)
-      return `For each thread under "threads": re-read the current code first (code_changed says whether the commented lines moved), then close it with \`${c.resolve}\` if the answer settles it, or answer once with \`${c.reply}\` if it does not; rounds_left is how many more times you may write in it.${side.pollNote} ${side.dataRule} Threads under "needs_human" stopped for the human (the rounds ran out, or an agent asked them to decide): read what was said there, and leave them until the human answers. Never edit code, and never stage, reset or stash anything. Then run \`${c.poll}\` again (${REVIEWER_POLL_STANCE}); it says so when nothing of yours is left to wait for.`
+      return `For each thread under "threads": re-read the current code first (code_changed says whether the commented lines moved), then close it with \`${c.resolve}\` if the answer settles it, or answer once with \`${c.reply}\` if it does not; rounds_left is how many more times you may write in it. Where the human reviewer wrote in a thread, the ${peer} answered them already: do not answer them a second time, and write only if something is still wrong or their question was for you.${side.pollNote} ${side.dataRule} Threads under "needs_human" stopped for the human (the rounds ran out, or an agent asked them to decide): read what was said there, and leave them until the human answers. Never edit code, and never stage, reset or stash anything. Then run \`${c.poll}\` again (${REVIEWER_POLL_STANCE}); it says so when nothing of yours is left to wait for.`
     },
     message: (name: string) => {
       const c = reviewerCommands(name)

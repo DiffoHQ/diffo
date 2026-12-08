@@ -557,8 +557,10 @@ describe('reviewer agents — replies', () => {
     expect(await reviewerPoll(app, 'codex')).toMatchObject({ status: 'timeout', still_waiting: 1 })
     const reply = await reviewerReply(app, thread.id, 'codex', 'because')
     expect(reply.status).toBe(409)
-    // Sent: now it reaches the reviewer.
+    // Sent: the author agent answers it first, and then it reaches the reviewer.
     await page(app, `/api/review/threads/${thread.id}/send`)
+    expect(await reviewerPoll(app, 'codex')).toMatchObject({ status: 'timeout', still_waiting: 1 })
+    await authorReply(app, thread.id, 'it was fixed')
     const news = (await reviewerPoll(app, 'codex')) as { status: string; threads: unknown[] }
     expect(news.status).toBe('feedback')
     expect(news.threads).toHaveLength(1)
@@ -593,20 +595,44 @@ describe('reviewer agents — the reviewer inbox', () => {
     expect(next.your_move).toEqual([{ threadId: thread.id, where: 'app.ts:2 (new side)' }])
   })
 
-  it("carries the human's reply too, and says when the commented code changed", async () => {
+  it("carries the human's word with the answer to it, and says when the commented code changed", async () => {
     const { app, review, root, store } = setup()
     const thread = await comment(app, 'codex')
     writeFileSync(join(root, 'app.ts'), 'const a = 1\nconst b = ANSWER\n')
     await store.refresh()
     review.reconcile(new Set(store.get().files.flatMap((f) => f.hunks.map((h) => h.id))))
+    await page(app, `/api/review/threads/${thread.id}/messages`, { text: 'fix both' })
     await authorReply(app, thread.id, 'fixed')
-    await page(app, `/api/review/threads/${thread.id}/messages`, { text: 'good catch, both' })
     const payload = await reviewerPoll(app, 'codex')
     const [entry] = payload.threads as Record<string, unknown>[]
     expect(entry!.code_changed).toBe(true)
     expect(entry!.messages).toEqual([
+      { from: 'human reviewer', text: 'fix both' },
       { from: 'author agent', text: 'fixed' },
-      { from: 'human reviewer', text: 'good catch, both' },
+    ])
+  })
+
+  it("the human's word in its thread is the author agent's to answer first", async () => {
+    const { app } = setup()
+    const thread = await comment(app, 'codex')
+    await authorReply(app, thread.id, 'two ways to go: which one?')
+    await reviewerPoll(app, 'codex')
+    await tick()
+    await page(app, `/api/review/threads/${thread.id}/messages`, { text: 'explain it simply' })
+    // Not handed to the reviewer agent yet: it would answer them too.
+    const waiting = reviewerPoll(app, 'codex')
+    let settled = false
+    void waiting.then(() => {
+      settled = true
+    })
+    await tick()
+    expect(settled).toBe(false)
+    await authorReply(app, thread.id, 'simply: A or B')
+    const payload = await waiting
+    expect(payload.status).toBe('feedback')
+    expect((payload.threads as { messages: unknown }[])[0]!.messages).toEqual([
+      { from: 'human reviewer', text: 'explain it simply' },
+      { from: 'author agent', text: 'simply: A or B' },
     ])
   })
 
@@ -791,6 +817,10 @@ describe('reviewer agents — asking the human to decide', () => {
     await tick()
     expect(settled).toBe(false)
     await page(app, `/api/review/threads/${thread.id}/messages`, { text: 'keep it' })
+    // Their decision goes to the author agent first, and comes back with its answer.
+    await tick()
+    expect(settled).toBe(false)
+    await authorReply(app, thread.id, 'kept')
     const payload = await waiting
     expect(payload.status).toBe('feedback')
   })
@@ -868,7 +898,8 @@ describe('reviewer agents — limits', () => {
         })),
       },
     ])
-    // It keeps listening: the thread is the human's now, and their word comes back to it.
+    // It keeps listening: the thread is the human's now, and their word comes
+    // back to it with the author agent's answer.
     const held = reviewerPoll(app, 'codex')
     let settled = false
     void held.then(() => {
@@ -884,14 +915,16 @@ describe('reviewer agents — limits', () => {
     })
     expect(human.status).toBe(200)
     expect(review.get().threads[0]!.needsYou).toBeUndefined()
-    expect((await held).status).toBe('feedback')
     expect(queue.queuedThreadIds()).toEqual([thread.id])
     // What the reviewer has read is kept as a time: an answer in the very
     // millisecond it read through would count as read. Real agents are never
     // that quick; this test is, so it waits a beat.
     await tick()
+    // The author agent answers the human first: the reviewer is still waiting.
+    expect(settled).toBe(false)
     expect((await authorReply(app, thread.id, 'added')).status).toBe(200)
-    const after = await reviewerPoll(app, 'codex')
+    const after = await held
+    expect(after.status).toBe('feedback')
     expect((after.threads as { rounds: number }[])[0]!.rounds).toBe(0)
     expect((await reviewerReply(app, thread.id, 'codex', 'thanks')).status).toBe(200)
   })
@@ -1984,7 +2017,7 @@ describe('reviewer agents — coverage', () => {
 })
 
 describe('reviewer agents — what it is handed is never skipped', () => {
-  it("the author agent's --ask reaches it with the question, then the human's answer", async () => {
+  it("the author agent's --ask reaches it with the question, then the human's answer and the reply to it", async () => {
     const { app } = setup()
     const thread = await comment(app, 'codex', 'drop the cache?')
     await tick()
@@ -2003,9 +2036,11 @@ describe('reviewer agents — what it is handed is never skipped', () => {
     ])
     await tick()
     await page(app, `/api/review/threads/${thread.id}/messages`, { text: 'keep it' })
+    await authorReply(app, thread.id, 'kept')
     const answer = await reviewerPoll(app, 'codex')
     expect((answer.threads as { messages: { text: string }[] }[])[0]!.messages).toEqual([
       { from: 'human reviewer', text: 'keep it' },
+      { from: 'author agent', text: 'kept' },
     ])
   })
 
@@ -2015,9 +2050,11 @@ describe('reviewer agents — what it is handed is never skipped', () => {
     await tick()
     const said = await page(app, `/api/review/threads/${thread.id}/messages`, { text: 'use X' })
     const messageId = ((await said.json()) as { thread: ReviewThread }).thread.messages.at(-1)!.id
+    await authorReply(app, thread.id, 'X it is')
     const first = await reviewerPoll(app, 'codex')
     expect((first.threads as { messages: { text: string }[] }[])[0]!.messages).toEqual([
       { from: 'human reviewer', text: 'use X' },
+      { from: 'author agent', text: 'X it is' },
     ])
     await page(
       app,
@@ -2026,9 +2063,11 @@ describe('reviewer agents — what it is handed is never skipped', () => {
       'PATCH',
     )
     expect(review.get().threads[0]!.reviewerSeenAt).toBe(thread.messages[0]!.at)
+    await authorReply(app, thread.id, 'Y it is')
     const again = await reviewerPoll(app, 'codex')
     expect((again.threads as { messages: { text: string }[] }[])[0]!.messages).toEqual([
       { from: 'human reviewer', text: 'use Y' },
+      { from: 'author agent', text: 'Y it is' },
     ])
   })
 })

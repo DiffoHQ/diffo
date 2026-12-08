@@ -194,6 +194,10 @@ quietly dropping a thread:
 A reviewer agent's thread follows the same rule as the human's. Its reviewer keeps
 waiting through the reminders, and leaves once the thread reads *no answer*.
 
+When the human writes in a reviewer agent's thread, their word goes to the author
+agent alone. The reviewer agent is handed it together with the author agent's answer,
+so the human gets one answer and not two at once.
+
 A delivery is a **lease**, not a hand-off for good. A batch also ends when the agent
 runs `diffo end`, or when its session dies: whatever was still owed reads *no answer*
 and goes back in line, so the next poll, from any session, gets it at once. When
