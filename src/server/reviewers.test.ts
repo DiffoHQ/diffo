@@ -150,9 +150,38 @@ describe('reviewerInbox', () => {
     expect(voiceOf(human())).toBe('human reviewer')
     expect(voiceOf(codex())).toBe('reviewer agent codex')
     const drawn = author('see\n\n```artifact title="Flow"\n<svg>markup</svg>\n```')
-    const [entry] = reviewerInbox([thread('t', [codex(), drawn, human('look')])], 'codex').threads
-    expect(entry!.messages.map((m) => m.from)).toEqual(['author agent', 'human reviewer'])
-    expect(entry!.messages[0]!.text).not.toContain('markup')
+    const [entry] = reviewerInbox([thread('t', [codex(), human('look'), drawn])], 'codex').threads
+    expect(entry!.messages.map((m) => m.from)).toEqual(['human reviewer', 'author agent'])
+    expect(entry!.messages[1]!.text).not.toContain('markup')
+  })
+
+  it("waits for the author agent's answer to the human's word, and is handed both", () => {
+    const opening = codex()
+    const first = author('A or B?')
+    const asked = thread('t', [opening, first, human('explain it simply')], {
+      reviewerSeenAt: first.at,
+    })
+    // The human's word is the author agent's to answer: one answer, not two.
+    const waiting = reviewerInbox([asked], 'codex')
+    expect(waiting.threads).toEqual([])
+    expect(waiting.yourMove).toEqual([])
+    expect(waiting.counts).toMatchObject({ waiting: 1, yours: 0 })
+    // An interim reply is not the answer yet.
+    const promised = { ...asked, messages: [...asked.messages, author('looking')] }
+    expect(reviewerInbox([{ ...promised, awaitingFollowUp: true }], 'codex').counts).toMatchObject({
+      waiting: 1,
+      yours: 0,
+    })
+    const answered = { ...asked, messages: [...asked.messages, author('simply: A')] }
+    expect(reviewerInbox([answered], 'codex').threads[0]!.messages).toEqual([
+      { from: 'human reviewer', text: 'explain it simply' },
+      { from: 'author agent', text: 'simply: A' },
+    ])
+    // The author agent went quiet on it: nothing is coming, so it hears them now.
+    const quiet = reviewerInbox([{ ...asked, unanswered: true }], 'codex')
+    expect(quiet.threads[0]!.messages).toEqual([
+      { from: 'human reviewer', text: 'explain it simply' },
+    ])
   })
 })
 
@@ -215,14 +244,19 @@ describe('reviewerInbox — on a pull request', () => {
       expect(decided.yourMove).toEqual([])
       expect(decided.counts).toMatchObject({ drafted: 1, human: 0, yours: 0 })
     }
-    // The human writing in it makes it a conversation again.
-    const asked = reviewerInbox(
-      [{ ...read, messages: [...read.messages, human('why here?')] }],
+    // The human writing in it makes it a conversation again: the copilot
+    // agent's to answer first, then the reviewer agent's to judge.
+    const asked = { ...read, messages: [...read.messages, human('why here?')] }
+    expect(reviewerInbox([asked], 'codex', true).counts).toMatchObject({ drafted: 0, waiting: 1 })
+    const answered = reviewerInbox(
+      [{ ...asked, messages: [...asked.messages, author('the loop above')] }],
       'codex',
       true,
     )
-    expect(asked.counts.drafted).toBe(0)
-    expect(asked.threads[0]!.messages).toEqual([{ from: 'human reviewer', text: 'why here?' }])
+    expect(answered.threads[0]!.messages).toEqual([
+      { from: 'human reviewer', text: 'why here?' },
+      { from: 'copilot agent', text: 'the loop above' },
+    ])
   })
 })
 

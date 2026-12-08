@@ -7,7 +7,13 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- **Your reply in a reviewer agent's thread gets one answer, not two.** Both
+  agents were handed your words at once, so the reviewer agent answered them
+  alongside your agent, and its reply then put the thread back in your agent's
+  queue. Your agent answers you now; the reviewer agent is handed your words
+  with that answer, and writes only if something is still wrong.
 
 ## [0.38.0] — 2026-12-07
 
