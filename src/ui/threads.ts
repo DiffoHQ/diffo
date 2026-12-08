@@ -1,3 +1,4 @@
+import { liveQuestions } from '../shared/questions.js'
 import {
   anchorSpan,
   betweenAgents,
@@ -27,6 +28,9 @@ export function threadTurn(thread: ReviewThread): Turn {
   // Stopped for you (the agents ran out of rounds, or one asked you): whatever
   // else is true of it, it waits on you.
   if (thread.needsYou) return 'yours'
+  // The agent asked you to decide something on a card: yours, even on a
+  // comment of its own that you have not taken up.
+  if (liveQuestions(thread)) return 'yours'
   // A fresh agent thread is the agent speaking, not a draft of yours. Once you
   // reply into it, it carries your words and falls through to the normal turns.
   if (untouchedAgentVoice(thread) && thread.state === 'open') return 'proposed'
@@ -296,9 +300,15 @@ export function bySection(items: readonly ThreadItem[]): Map<Section, ThreadItem
   return out
 }
 
-/** The threads the agents could not settle between them: the "Needs you" filter. */
+/** The agent's questions wait on the reviewer, or the thread stopped for them. */
+export function asksYou(thread: ReviewThread): boolean {
+  return thread.needsYou !== undefined || liveQuestions(thread) !== null
+}
+
+/** The threads that wait on a decision of the reviewer's: the "Needs you"
+ * filter. What the agents could not settle between them, and what one asked. */
 export function needsYou(items: readonly ThreadItem[]): ThreadItem[] {
-  return items.filter((i) => i.thread.needsYou !== undefined && i.turn !== 'resolved')
+  return items.filter((i) => asksYou(i.thread) && i.turn !== 'resolved')
 }
 
 export function yourTurnCount(items: readonly ThreadItem[]): number {

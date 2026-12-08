@@ -1,4 +1,5 @@
 import { stripArtifacts } from '../shared/artifacts.js'
+import { questionLines } from '../shared/questions.js'
 import {
   describeAnchor,
   draftedForHuman,
@@ -351,6 +352,8 @@ export interface InboxMessage {
   from: string
   text: string
   pr_comment?: string
+  /** The questions this message put to the human as choices, one line each. */
+  asked?: string[]
 }
 
 export interface ReviewerInbox {
@@ -401,6 +404,9 @@ export function reviewerInbox(
     from: voiceOf(m, pr),
     text: stripArtifacts(m.text),
     ...(m.prComment ? { pr_comment: m.prComment.text } : {}),
+    // What the author agent put to the human as choices: the human's answer
+    // names only what they picked.
+    ...(m.questions ? { asked: questionLines(m.questions.items) } : {}),
   })
   const inbox: ReviewerInbox = {
     threads: [],

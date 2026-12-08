@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { liveQuestions, type QuestionAnswer, questionsStatus } from '../../shared/questions.js'
 import {
   type Audience,
   type Author,
@@ -38,6 +39,7 @@ import { Avatar, CommentBox } from './CommentBox.js'
 import { Icon } from './Icon.js'
 import { Markdown } from './Markdown.js'
 import { PhoneSheet } from './PhoneSheet.js'
+import { AnswerBody, QuestionCard, QuestionsDone } from './Questions.js'
 
 export interface ReviewActions {
   create: (
@@ -64,6 +66,13 @@ export interface ReviewActions {
   dismissPrComment?: (threadId: string, messageId: string) => Promise<unknown>
   /** Take a dismissal back: the suggestion returns live. */
   restorePrComment?: (threadId: string, messageId: string) => Promise<unknown>
+  /** Answer the agent's questions on their card: one entry per question,
+   * null for one that was skipped. */
+  answer?: (
+    threadId: string,
+    messageId: string,
+    answers: (QuestionAnswer | null)[],
+  ) => Promise<unknown>
   /** Opens Settings → Voice: the chip on a suggested PR comment, for the
    * moment a draft reads wrong and the fix is the standing instruction. */
   editVoice?: () => void
@@ -603,6 +612,16 @@ export function ThreadCard({
     setActionFailed(false)
     void actions.restorePrComment(thread.id, messageId).catch(() => setActionFailed(true))
   }
+  // The agent put a decision to the reviewer as choices: the card under its
+  // message is live while nobody has answered and the thread is open.
+  const asking = actions.answer ? liveQuestions(thread) : null
+  const answerQuestions = (messageId: string, answers: (QuestionAnswer | null)[]) => {
+    setActionFailed(false)
+    return actions.answer!(thread.id, messageId, answers).catch((err: unknown) => {
+      setActionFailed(true)
+      throw err
+    })
+  }
   const lastAuthor = thread.messages[thread.messages.length - 1]?.author
   const withheld = thread.withheld === true
   const unsent = isUnsent(thread)
@@ -734,6 +753,14 @@ export function ThreadCard({
           {askedBy(thread) ? 'needs your decision' : `needs you · ${REVIEWER_LIMITS.rounds} rounds`}
         </span>
       )}
+      {asking && !thread.needsYou && (
+        <span
+          className="thread-badge thread-badge-needs"
+          title="your agent asks you to decide; it waits until you answer, reply or resolve"
+        >
+          needs your decision
+        </span>
+      )}
       {thread.state === 'resolved' && thread.resolvedBy && (
         <span className="thread-badge thread-badge-kind">closed by {thread.resolvedBy}</span>
       )}
@@ -787,7 +814,7 @@ export function ThreadCard({
           saying "From the agent" beside it would say it twice. */}
       {/* Nor on a stopped thread: "needs you" is its state, and "Sent" beside
           it would be a second, older answer to the same question. */}
-      {!(proposed && startedByAgent(thread)) && !thread.needsYou && (
+      {!(proposed && startedByAgent(thread)) && !thread.needsYou && !asking && (
         <span className={`chip chip-${tone}`}>{status}</span>
       )}
     </span>
@@ -932,7 +959,7 @@ export function ThreadCard({
     const status =
       thread.state === 'resolved'
         ? 'resolved'
-        : thread.needsYou
+        : thread.needsYou || asking
           ? 'needs you'
           : working
             ? 'agent working'
@@ -944,7 +971,7 @@ export function ThreadCard({
     return (
       <button
         type="button"
-        className={`thread-chip thread-chip-${thread.state}${thread.needsYou ? ' thread-chip-needs' : ''}`}
+        className={`thread-chip thread-chip-${thread.state}${thread.needsYou || asking ? ' thread-chip-needs' : ''}`}
         data-thread-id={thread.id}
         onClick={(e) => {
           e.stopPropagation()
@@ -998,6 +1025,12 @@ export function ThreadCard({
     )
   }
 
+  // A reply picked on a question card renders as its choices: the questions
+  // it answers, when the message that asked is still in the thread.
+  const answeredQuestions = (m: ReviewMessage) =>
+    m.answers
+      ? (thread.messages.find((q) => q.id === m.answers?.to)?.questions?.items ?? null)
+      : null
   const cardNode = (
     // biome-ignore lint/a11y/noStaticElementInteractions: the handler only contains a mouse click
     // biome-ignore lint/a11y/useKeyWithClickEvents: the handler only contains a mouse click
@@ -1277,6 +1310,8 @@ export function ThreadCard({
                         </button>
                       </div>
                     </div>
+                  ) : answeredQuestions(m) ? (
+                    <AnswerBody questions={answeredQuestions(m)!} answers={m.answers!} />
                   ) : (
                     <Body
                       text={m.text}
@@ -1284,6 +1319,24 @@ export function ThreadCard({
                       owner={m.author === 'agent' ? messageOwner(thread.id, m.id) : undefined}
                     />
                   )}
+                  {m.questions &&
+                    (asking?.id === m.id ? (
+                      <QuestionCard
+                        questions={m.questions.items}
+                        dispatches={replyDispatches}
+                        focus={focus?.id === thread.id ? focus.n : undefined}
+                        onAnswer={(answers) => answerQuestions(m.id, answers)}
+                      />
+                    ) : (
+                      <QuestionsDone
+                        questions={m.questions.items}
+                        status={questionsStatus(thread, m)}
+                        answers={
+                          thread.messages.find((r) => r.id === m.questions?.outcome?.replyId)
+                            ?.answers
+                        }
+                      />
+                    ))}
                   {m.author === 'agent' && m.prComment && (
                     <SuggestedPrComment
                       message={m}

@@ -1505,3 +1505,129 @@ describe('ThreadCard — reviewer agents', () => {
     expect(document.querySelectorAll('.cmt-edit')).toHaveLength(1)
   })
 })
+
+describe('ThreadCard — the agent asks with choices', () => {
+  const WHERE = {
+    q: 'Where does a job go?',
+    options: [
+      { label: 'Dead-letter table', detail: 'A row in `failed_jobs`.' },
+      { label: 'Park and retry' },
+    ],
+    pick: 0,
+  }
+  const TESTS = {
+    q: 'Which paths get a test?',
+    multi: true as const,
+    options: [{ label: 'Empty input' }, { label: 'Depth 32' }],
+  }
+  const asking = (items: (typeof WHERE | typeof TESTS)[], over: Partial<ReviewThread> = {}) =>
+    thread({
+      state: 'sent',
+      messages: [
+        { id: 'm1', author: 'reviewer', text: 'this loses the job', at: '2026-08-03T00:00:00Z' },
+        {
+          id: 'm2',
+          author: 'agent',
+          text: 'two ways',
+          at: '2026-08-03T00:01:00Z',
+          questions: { items },
+        },
+      ],
+      ...over,
+    })
+  const option = (label: string) => screen.getByText(label).closest('.ask-opt') as HTMLElement
+
+  it('the card is the question: options, Other, Skip and the button that sends', async () => {
+    const answer = vi.fn(async () => {})
+    render(<ThreadCard thread={asking([WHERE])} actions={actions({ answer })} agentConnected />)
+    expect(screen.getByText('needs your decision')).toBeTruthy()
+    expect(screen.queryByText('Sent')).toBeNull()
+    expect(screen.getByText('Where does a job go?')).toBeTruthy()
+    expect(screen.getByText("agent's pick")).toBeTruthy()
+    // Nothing is preselected, and nothing can be sent before a choice.
+    const send = screen.getByText('Answer & send').closest('button')!
+    expect(send.disabled).toBe(true)
+    fireEvent.click(option('Park and retry'))
+    expect(option('Park and retry').getAttribute('aria-pressed')).toBe('true')
+    // Pick one is one.
+    fireEvent.click(option('Dead-letter table'))
+    expect(option('Park and retry').getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(send)
+    await waitFor(() => expect(answer).toHaveBeenCalledWith('t-1', 'm2', [{ picked: [0] }]))
+  })
+
+  it('keys answer it: a number picks, Tab takes the agent’s pick, ⌘↵ sends', async () => {
+    const answer = vi.fn(async () => {})
+    render(<ThreadCard thread={asking([WHERE])} actions={actions({ answer })} agentConnected />)
+    const card = screen.getByTestId('questions')
+    fireEvent.keyDown(option('Dead-letter table'), { key: '2' })
+    expect(option('Park and retry').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.keyDown(card, { key: 'Tab' })
+    expect(option('Dead-letter table').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.keyDown(card, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(answer).toHaveBeenCalledWith('t-1', 'm2', [{ picked: [0] }]))
+  })
+
+  it('several questions step one at a time; Skip hands one back, Other is their words', async () => {
+    const answer = vi.fn(async () => {})
+    render(<ThreadCard thread={asking([TESTS, WHERE])} actions={actions({ answer })} />)
+    expect(screen.getByText('1 of 2')).toBeTruthy()
+    fireEvent.click(option('Empty input'))
+    fireEvent.click(option('Depth 32'))
+    fireEvent.click(option('Other'))
+    fireEvent.change(screen.getByLabelText('your own answer'), { target: { value: 'and NaN' } })
+    fireEvent.click(screen.getByText('Next'))
+    expect(answer).not.toHaveBeenCalled()
+    expect(screen.getByText('2 of 2')).toBeTruthy()
+    // No agent attached: the last button answers, it does not claim to send.
+    expect(screen.queryByText('Answer & send')).toBeNull()
+    fireEvent.click(screen.getByText('Skip'))
+    await waitFor(() =>
+      expect(answer).toHaveBeenCalledWith('t-1', 'm2', [
+        { picked: [0, 1], other: 'and NaN' },
+        null,
+      ]),
+    )
+  })
+
+  it('answered: a one-line receipt on the agent’s message, the choices on yours', () => {
+    const answered = asking([WHERE])
+    answered.messages[1]!.questions!.outcome = { replyId: 'm3', at: '2026-08-03T00:02:00Z' }
+    answered.messages.push({
+      id: 'm3',
+      author: 'reviewer',
+      text: 'Park and retry',
+      at: '2026-08-03T00:02:00Z',
+      answers: { to: 'm2', items: [{ picked: [1] }] },
+    })
+    render(<ThreadCard thread={answered} actions={actions({ answer: vi.fn() })} />)
+    expect(screen.queryByTestId('questions')).toBeNull()
+    expect(screen.getByTestId('questions-receipt').textContent).toContain('· answered')
+    expect(screen.queryByText('needs your decision')).toBeNull()
+    expect(document.querySelector('.ask-chose')!.textContent).toBe('Park and retry')
+    // Unfolded, the receipt shows what was offered with the choice marked.
+    fireEvent.click(screen.getByLabelText('show what was offered'))
+    const rows = [...document.querySelectorAll('.ask-done .ask-opt')]
+    expect(rows.map((r) => r.hasAttribute('data-checked'))).toEqual([false, true])
+  })
+
+  it('a plain reply or a resolve closes the card without an answer', () => {
+    const replied = asking([WHERE])
+    replied.messages.push({ id: 'm3', author: 'reviewer', text: 'neither', at: '' })
+    const { unmount } = render(
+      <ThreadCard thread={replied} actions={actions({ answer: vi.fn() })} />,
+    )
+    expect(screen.getByTestId('questions-receipt').textContent).toContain('answered in the thread')
+    unmount()
+    render(
+      <ThreadCard
+        thread={asking([WHERE], { state: 'resolved' })}
+        actions={actions({ answer: vi.fn() })}
+      />,
+    )
+    fireEvent.click(screen.getByTitle('expand this resolved thread'))
+    expect(screen.getByTestId('questions-receipt').textContent).toContain(
+      'closed without an answer',
+    )
+  })
+})

@@ -154,7 +154,10 @@ describe('skills/diffo/SKILL.md (Agent Skills format)', () => {
     // thread is not the user's word. From 7600 when it stated the trust
     // boundary of a pull request and what a review leaves on the machine: the
     // two things a security audit of the skill asks, answered where it reads.
-    expect(raw.length).toBeLessThan(8700)
+    // From 8700 when it learned that a choice put to the reviewer goes on a
+    // card (--question): one sentence, because an agent that has not read the
+    // loop yet asks in chat or in prose, and by then the habit is set.
+    expect(raw.length).toBeLessThan(8950)
   })
 
   it('ships in the npm package', () => {

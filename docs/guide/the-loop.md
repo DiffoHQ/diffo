@@ -104,6 +104,25 @@ next agent to connect gets every comment still waiting, on its first poll. An
 agent that will not act on a comment says so with a reason, and the thread
 shows as *dismissed*.
 
+## The agent asks, you choose
+
+When a reply leaves a decision with you (which of two fixes, how far to go, a
+product call), the agent asks it as a question with choices instead of in
+prose. The question sits on a card under its message, on the line it is about:
+two to four options, each with a line on what it costs, the one the agent
+would take marked as its pick, and **Other** for your own words.
+
+Press `1`–`4` to pick, `Tab` to take the agent's pick, `⌘↵` to answer. A
+message can carry up to four questions; they come one at a time, and nothing
+is sent before the last one. **Skip** hands that call back to the agent, which
+decides and says what it chose. A plain reply in the thread answers in your
+own words instead, and resolving closes the questions unanswered.
+
+While it waits the thread reads *needs your decision*. It is yours, not the
+agent's: no reminder fires for it. Your answer is an ordinary reply in the
+thread, so it reaches the agent the same way everything else does, and the
+card folds to one line that says what was asked and how it ended.
+
 The UI always shows the agent's presence (*waiting* / *listening* /
 *working*), so you know whether a Send reaches a live agent or waits in the
 queue. The agent keeps listening while it works: a comment you send mid-fix,

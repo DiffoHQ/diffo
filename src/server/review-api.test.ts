@@ -2967,3 +2967,139 @@ describe('review API — artifacts', () => {
     expect(polled.prompt).toContain('layers --stdin')
   })
 })
+
+describe('the agent asks with choices (--question)', () => {
+  const WHERE = {
+    q: 'Where does a job go?',
+    options: ['Dead-letter table: a row in failed_jobs', 'Park and retry: heals itself'],
+    pick: 1,
+  }
+  const TESTS = { q: 'Which paths get a test?', options: ['Empty input', 'Depth 32'], multi: true }
+  const agentSays = (app: ReturnType<typeof setup>['app'], id: string, body: object) =>
+    post(app, `/api/review/threads/${id}/messages`, { author: 'agent', text: 'two ways', ...body })
+  const answer = (
+    app: ReturnType<typeof setup>['app'],
+    id: string,
+    messageId: string,
+    answers: unknown,
+  ) => post(app, `/api/review/threads/${id}/messages/${messageId}/answers`, { answers })
+
+  it('a reply carries its questions; the answer is a reply that says them in words', async () => {
+    const { app, review, queue } = setup()
+    const id = await answeredThread(app, review)
+    const asked = await agentSays(app, id, { questions: [WHERE, TESTS] })
+    expect(asked.status).toBe(200)
+    const question = review.get().threads[0]!.messages.at(-1)!
+    expect(question.questions).toEqual({
+      items: [
+        {
+          q: 'Where does a job go?',
+          options: [
+            { label: 'Dead-letter table', detail: 'a row in failed_jobs' },
+            { label: 'Park and retry', detail: 'heals itself' },
+          ],
+          pick: 0,
+        },
+        {
+          q: 'Which paths get a test?',
+          multi: true,
+          options: [{ label: 'Empty input' }, { label: 'Depth 32' }],
+        },
+      ],
+    })
+    // The thread is the reviewer's while it waits: nothing is owed for it.
+    expect(queue.owed()).toEqual([])
+
+    const res = await answer(app, id, question.id, [
+      { picked: [0] },
+      { picked: [1], other: 'and NaN' },
+    ])
+    expect(res.status).toBe(200)
+    const thread = review.get().threads[0]!
+    const reply = thread.messages.at(-1)!
+    expect(reply).toMatchObject({
+      author: 'reviewer',
+      text: '1. Where does a job go?\n   → Dead-letter table\n2. Which paths get a test?\n   → Depth 32; and NaN',
+      answers: { to: question.id, items: [{ picked: [0] }, { picked: [1], other: 'and NaN' }] },
+    })
+    expect(thread.messages.at(-2)!.questions!.outcome).toMatchObject({ replyId: reply.id })
+    // Handed over like any reply, and answered once: the card is history now.
+    expect(undeliveredThreadIds(review.get().threads)).toEqual([id])
+    expect((await answer(app, id, question.id, [{ picked: [1] }, null])).status).toBe(409)
+
+    const sent = (await (await post(app, `/api/review/threads/${id}/send`, {})).json()) as {
+      prompt: string
+    }
+    expect(sent.prompt).toContain('ANSWERED: the last message is the reviewer answering')
+    expect(sent.prompt).toContain(
+      'asked: 1. Where does a job go? (pick one: "Dead-letter table" | "Park and retry")',
+    )
+    expect(sent.prompt).toContain('→ Dead-letter table')
+  })
+
+  it('a comment can open with a question, and answering it takes the comment up', async () => {
+    const { app, review } = setup()
+    const created = await post(app, '/api/review/threads', {
+      author: 'agent',
+      file: 'app.ts',
+      line: 2,
+      text: 'two clients read this',
+      questions: [WHERE],
+    })
+    expect(created.status).toBe(200)
+    const thread = (await created.json()) as ReviewThread
+    expect(thread.messages[0]!.questions!.items).toHaveLength(1)
+    // Skipped: the call goes back to the agent, in words it can read.
+    const res = await answer(app, thread.id, thread.messages[0]!.id, [null])
+    expect(res.status).toBe(200)
+    const after = review.get().threads[0]!
+    expect(after.state).toBe('sent')
+    expect(after.messages.at(-1)).toMatchObject({
+      text: 'skipped: your call',
+      answers: { items: [{ picked: [] }] },
+    })
+  })
+
+  it('refuses questions a card cannot show, and questions beside another ending', async () => {
+    const { app, review } = setup()
+    const id = await answeredThread(app, review)
+    const refused = async (body: object) => {
+      const res = await agentSays(app, id, body)
+      return { status: res.status, error: ((await res.json()) as { error?: string }).error }
+    }
+    expect(await refused({ questions: [{ q: 'x?', options: ['only one'] }] })).toMatchObject({
+      status: 400,
+      error: expect.stringMatching(/2 to 4 options/),
+    })
+    for (const extra of [{ more: true }, { dismiss: true }, { suggestedReply: 'yes' }]) {
+      expect(await refused({ questions: [WHERE], ...extra })).toMatchObject({ status: 400 })
+    }
+    expect(review.get().threads[0]!.messages).toHaveLength(1)
+    // Answers that do not fit are refused, and the card stays open.
+    await agentSays(app, id, { questions: [WHERE] })
+    const question = review.get().threads[0]!.messages.at(-1)!
+    expect((await answer(app, id, question.id, [{ picked: [0, 1] }])).status).toBe(400)
+    expect((await answer(app, id, 'not-that-message', [{ picked: [0] }])).status).toBe(409)
+    // A plain reply answers in the reviewer's own words: the card closes.
+    await post(app, `/api/review/threads/${id}/messages`, { text: 'neither' })
+    expect((await answer(app, id, question.id, [{ picked: [0] }])).status).toBe(409)
+  })
+
+  it('rewriting an answer makes it plain words; the questions stay answered', async () => {
+    const { app, review } = setup()
+    const id = await answeredThread(app, review)
+    await agentSays(app, id, { questions: [WHERE] })
+    const question = review.get().threads[0]!.messages.at(-1)!
+    await answer(app, id, question.id, [{ picked: [0] }])
+    const reply = review.get().threads[0]!.messages.at(-1)!
+    const res = await app.request(`/api/review/threads/${id}/messages/${reply.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'the table, with the try count' }),
+    })
+    expect(res.status).toBe(200)
+    const edited = review.get().threads[0]!.messages.at(-1)!
+    expect(edited.text).toBe('the table, with the try count')
+    expect(edited.answers).toBeUndefined()
+  })
+})

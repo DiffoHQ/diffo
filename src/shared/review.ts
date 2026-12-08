@@ -1,4 +1,5 @@
 import type { LayersPresetUse } from './presets.js'
+import type { Answers, Questions } from './questions.js'
 import type { FileChange, GhUser } from './types.js'
 
 export type ThreadState = 'open' | 'sent' | 'addressed' | 'resolved'
@@ -306,6 +307,14 @@ export interface ReviewMessage {
    * anchor), edits it first, or dismisses it; the `outcome` records which.
    * Absent `outcome` on the latest such message ⇒ the suggestion is live. */
   prComment?: PrCommentSuggestion
+  /** An agent's message only (the author agent's, or a reviewer agent's in a
+   * thread it opened): a decision put to the reviewer as choices, one to four
+   * questions answered on a card under the message (shared/questions.ts).
+   * The reviewer's answer is their next message, which carries `answers`. */
+  questions?: Questions
+  /** The human reviewer only: this message answers the questions of another,
+   * picked on the card. Its `text` says the same in words, for the agent. */
+  answers?: Answers
   /** ISO, stamped when the reviewer rewrites a message the agent had already
    * seen. An edit to words the agent never saw is just a draft fixed in place. */
   editedAt?: string

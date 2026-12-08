@@ -218,7 +218,8 @@ from poll payloads.
 | `-m`, `--message <text>` | The reply. Omit it to read the message from stdin |
 | `--more` | An interim reply: a follow-up on this thread is promised, so the reviewer keeps seeing the agent at work |
 | `--dismiss` | Settle a thread the agent will not act on (an FYI that needs no answer, a duplicate, out of scope). The message is the reason. The thread stops coming back to the agent and shows as *dismissed* with that reason; writing in it again hands it back |
-| `--ask` | In a reviewer agent's thread only: hand it to you for a decision (what the product should do, a trade-off, a risk only you can accept, a disagreement the agents cannot settle). The reply says the question, the options and the agent's pick. The thread is marked **Needs your decision** and neither agent writes in it until you reply or resolve it. Either agent may use it; everything else they settle between them |
+| `--ask` | In a reviewer agent's thread only: hand it to you for a decision (what the product should do, a trade-off, a risk only you can accept, a disagreement the agents cannot settle). For a question with no options to offer; a choice between options goes out as `--question`, which hands the thread over the same way. The thread is marked **Needs your decision** and neither agent writes in it until you reply or resolve it. Either agent may use it; everything else they settle between them |
+| `--question '<json>'` | Put a decision to the reviewer as choices, on a card under the reply: `{"q": "<the question>", "options": ["<label>: <what it costs>", …], "multi": true, "pick": 1}`. Two to four options (the card adds **Other** for the reviewer's own words), `multi` for pick-any, `pick` for the option the agent would take, counted from 1. Repeat the flag for up to four questions; they are asked one at a time and answered together. The thread is marked **Needs your decision** and is not owed by the agent while it waits; the answer comes back through `diffo poll` as a reply, and a question the reviewer skipped is the agent's to decide. In a reviewer agent's thread it hands the thread to you, as `--ask` does, and the reviewer agent that opened the thread may send it too (`reply --as <name>`). Not with `--more`, `--dismiss`, `--suggest-reply` or `--pr-comment`. See [The agent asks, you choose](/guide/the-loop#the-agent-asks-you-choose) |
 | `--suggest-reply <one line>` | Offer the reviewer their answer. It appears as ghost text in their reply box; Tab takes it, and they still press send. For a message that ends in a decision that is theirs ("want me to extract this?" → `--suggest-reply "yes, extract it"`), never for one that only reports |
 | `--pr-comment <text>` | Pull requests only. Attach the review comment the reviewer would leave the author: in their voice, to the author, as GitHub will show it (Markdown; a ```` ```suggestion ```` block when the fix is local to the anchored lines). It appears under the reply with Add as PR comment draft, Edit and Dismiss; nothing posts until the reviewer submits. The agent's evidence stays in `--message`. Refused off a pull request. See [Reviewing a pull request](/guide/pr-review#the-agent-suggests-the-comment) |
 
@@ -241,6 +242,7 @@ that helps the read.
 | --- | --- |
 | `-m`, `--message <text>` | The comment. Omit it to read the text from stdin |
 | `--line <n>` | Anchor to a line. Needs a file argument |
+| `--question '<json>'` | Ask the reviewer to decide something, as choices on a card under the comment. Same JSON and rules as on `reply`. For a decision the agent hit mid-change that is the reviewer's to make |
 | `--suggest-reply <one line>` | Offer the reviewer their answer as ghost text in the reply box, taken with Tab. Same rule as on `reply`: only when the comment proposes something and the call is theirs |
 | `--pr-comment <text>` | Pull requests only. The review comment the reviewer would leave the author about this, same rules as on `reply`. For a finding the agent can show, never a hunch |
 
@@ -448,7 +450,8 @@ The rules, enforced by the server:
   until you reply or resolve it.
 - The two agents settle threads on their own: the author agent fixes what is
   right and the reviewer agent closes the thread. Either one hands a thread to
-  you only when it needs your decision (`reply --ask`); it is then marked
+  you only when it needs your decision (`reply --question`, a card of
+  choices, or `reply --ask`); it is then marked
   **Needs your decision** and waits for your word.
 - A reviewer agent keeps listening while any of its threads waits on you, and
   for five minutes after its last one closes, so your reply or message still

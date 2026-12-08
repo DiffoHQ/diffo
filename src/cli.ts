@@ -78,6 +78,7 @@ import { shareCheck } from './share/where.js'
 import { boxOf, checkArtifacts, describeArtifact } from './shared/artifacts.js'
 import { parseLayersPost, type UncoveredRef } from './shared/layers.js'
 import { type LayersAtOpen, parsePresetPatch } from './shared/presets.js'
+import { endsInQuestion, offersChoice } from './shared/questions.js'
 import type { Layers, ReviewState } from './shared/review.js'
 import { AGENT_PICKS_SET, isDraftRoleKey, parseRolePatch } from './shared/roles.js'
 import type { ChangesetSpec as CliSpec, PrInfo } from './shared/types.js'
@@ -1002,7 +1003,12 @@ if (command.kind === 'reply') {
     const { status, body } = await postJson(
       port,
       `/api/review/threads/${encodeURIComponent(command.threadId)}/messages`,
-      { as: command.as, text: message, ...(command.ask ? { ask: true } : {}) },
+      {
+        as: command.as,
+        text: message,
+        ...(command.ask ? { ask: true } : {}),
+        ...(command.questions ? { questions: command.questions } : {}),
+      },
     )
     if (status === 404) fail(`no thread with id '${command.threadId}'`)
     if (status !== 200) fail(`reply refused: ${refusal(body, `the server answered ${status}`)}`)
@@ -1012,7 +1018,8 @@ if (command.kind === 'reply') {
         ok: true,
         threadId: thread.id,
         as: command.as,
-        ...(command.ask ? { asked: true } : {}),
+        ...(command.ask || command.questions ? { asked: true } : {}),
+        ...(command.questions ? { questions: command.questions.length } : {}),
         ...art,
         next_step,
       }),
@@ -1030,6 +1037,7 @@ if (command.kind === 'reply') {
       ...(command.ask ? { ask: true } : {}),
       ...(command.suggestReply ? { suggestedReply: command.suggestReply } : {}),
       ...(command.prComment ? { prComment: command.prComment } : {}),
+      ...(command.questions ? { questions: command.questions } : {}),
     },
   )
   if (status === 404) fail(`no thread with id '${command.threadId}'`)
@@ -1045,18 +1053,25 @@ if (command.kind === 'reply') {
       state: thread.state,
       ...art,
       ...(command.prComment ? { prComment: 'suggested' } : {}),
-      ...(command.ask ? { asked: true } : {}),
+      ...(command.ask || command.questions ? { asked: true } : {}),
+      ...(command.questions ? { questions: command.questions.length } : {}),
       ...(command.dismiss ? { dismissed: true } : {}),
       next_step: ackStep(
-        command.ask
-          ? ACK_NEXT_STEP.replyAsked
-          : command.dismiss
-            ? ACK_NEXT_STEP.replyDismissed
-            : command.more
-              ? ACK_NEXT_STEP.replyMore
-              : command.prComment
-                ? ACK_NEXT_STEP.replyPrComment
-                : ACK_NEXT_STEP.reply,
+        command.questions
+          ? ACK_NEXT_STEP.replyQuestions
+          : command.ask
+            ? ACK_NEXT_STEP.replyAsked
+            : command.dismiss
+              ? ACK_NEXT_STEP.replyDismissed
+              : command.more
+                ? ACK_NEXT_STEP.replyMore
+                : command.prComment
+                  ? ACK_NEXT_STEP.replyPrComment
+                  : offersChoice(message)
+                    ? `${ACK_NEXT_STEP.reply} ${ACK_NEXT_STEP.choiceInProse}`
+                    : endsInQuestion(message)
+                      ? `${ACK_NEXT_STEP.reply} ${ACK_NEXT_STEP.askWithChoices}`
+                      : ACK_NEXT_STEP.reply,
         await agentState(port),
       ),
     }),
@@ -1114,6 +1129,7 @@ if (command.kind === 'comment') {
     text: message,
     ...(command.suggestReply ? { suggestedReply: command.suggestReply } : {}),
     ...(command.prComment ? { prComment: command.prComment } : {}),
+    ...(command.questions ? { questions: command.questions } : {}),
   })
   if (status === 400)
     fail(`comment refused: ${(body as { error?: string } | null)?.error ?? 'bad request'}`)
@@ -1125,8 +1141,17 @@ if (command.kind === 'comment') {
       threadId: thread.id,
       ...art,
       ...(command.prComment ? { prComment: 'suggested' } : {}),
+      ...(command.questions ? { asked: true, questions: command.questions.length } : {}),
       next_step: ackStep(
-        command.prComment ? ACK_NEXT_STEP.commentPrComment : ACK_NEXT_STEP.comment,
+        command.questions
+          ? ACK_NEXT_STEP.commentQuestions
+          : command.prComment
+            ? ACK_NEXT_STEP.commentPrComment
+            : command.suggestReply === null && offersChoice(message)
+              ? `${ACK_NEXT_STEP.comment} ${ACK_NEXT_STEP.choiceInProse}`
+              : command.suggestReply === null && endsInQuestion(message)
+                ? `${ACK_NEXT_STEP.comment} ${ACK_NEXT_STEP.askWithChoices}`
+                : ACK_NEXT_STEP.comment,
         await agentState(port),
       ),
     }),
