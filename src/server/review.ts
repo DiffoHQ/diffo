@@ -4,6 +4,12 @@ import { withoutArtifacts } from '../shared/artifacts.js'
 import { type LayerInput, parseLayersInput, parseSuggestReason } from '../shared/layers.js'
 import { type LayersPresetUse, parseLayersNote, parsePresetUse } from '../shared/presets.js'
 import {
+  type Answers,
+  normalizeAnswers,
+  normalizeQuestions,
+  type Question,
+} from '../shared/questions.js'
+import {
   type Anchor,
   type AnchoredCommit,
   type AnchoredLayer,
@@ -130,6 +136,8 @@ export class ReviewStore {
       origin?: DraftOrigin
       /** The reviewer agent that wrote it (see `ReviewMessage.by`). */
       by?: string
+      /** What the agent asks the reviewer to decide (see `ReviewMessage.questions`). */
+      questions?: Question[]
     } = {},
   ): ReviewThread {
     const now = new Date().toISOString()
@@ -158,6 +166,9 @@ export class ReviewStore {
             : {}),
           ...(author === 'agent' && options.prComment
             ? { prComment: { text: options.prComment } }
+            : {}),
+          ...(author === 'agent' && options.questions?.length
+            ? { questions: { items: options.questions } }
             : {}),
         },
       ],
@@ -263,7 +274,12 @@ export class ReviewStore {
    * `by` names the reviewer agent that wrote a `reviewer` message. The rounds
    * cap is kept here, in the one place a message lands: the author agent's
    * answer that completes the last allowed round marks the thread `needsYou`,
-   * and the human's next message clears it. */
+   * and the human's next message clears it.
+   *
+   * `extra.questions` rides an agent's message, the author agent's or a
+   * reviewer agent's: what it asks the reviewer to decide. `extra.answers` rides the human's: the message answers those
+   * questions, and the message that asked is stamped with it in the same
+   * write, so a card never shows answered questions as still open. */
   addMessage(
     threadId: string,
     author: Author,
@@ -275,13 +291,20 @@ export class ReviewStore {
     prComment?: string,
     by?: string,
     dismissed = false,
+    extra: { questions?: Question[]; answers?: Answers } = {},
   ): ReviewThread | null {
     return this.update(threadId, ({ unanswered: _answered, needsYou, ...thread }) => {
+      const at = new Date().toISOString()
+      const answers = author === 'reviewer' && !by ? extra.answers : undefined
       const message: ReviewMessage = {
         id: randomUUID(),
         author,
         text,
-        at: new Date().toISOString(),
+        at,
+        ...((author === 'agent' || by) && extra.questions?.length
+          ? { questions: { items: extra.questions } }
+          : {}),
+        ...(answers ? { answers } : {}),
         ...(author === 'reviewer' && by ? { by } : {}),
         ...(author === 'agent' && dismissed ? { dismissed: true as const } : {}),
         ...(author === 'agent' && suggestedReply ? { suggestedReply } : {}),
@@ -299,10 +322,17 @@ export class ReviewStore {
       // An agent reply settles the promised follow-up — unless it renews the
       // promise. A reviewer message leaves it: the agent still owes the ending.
       const { awaitingFollowUp: _promised, ...settled } = thread
+      const asked = answers
+        ? thread.messages.map((m) =>
+            m.id === answers.to && m.questions
+              ? { ...m, questions: { ...m.questions, outcome: { replyId: message.id, at } } }
+              : m,
+          )
+        : thread.messages
       const messages =
         raced === -1
-          ? [...thread.messages, message]
-          : [...thread.messages.slice(0, raced), message, ...thread.messages.slice(raced)]
+          ? [...asked, message]
+          : [...asked.slice(0, raced), message, ...asked.slice(raced)]
       // An interim reply is not the answer yet: the round closes, and the cap
       // with it, on the plain reply that follows.
       const capped =
@@ -356,7 +386,9 @@ export class ReviewStore {
     return this.update(
       threadId,
       ({ unanswered, awaitingFollowUp, needsYou: _needs, reviewerSeenAt: _cursor, ...thread }) => {
-        const before = thread.messages[index]!
+        // An answer picked on the card, rewritten, is the reviewer's own words
+        // now: the choices it carried go, and the text says what they mean.
+        const { answers: _picked, ...before } = thread.messages[index]!
         const edited: ReviewMessage = {
           ...before,
           text,
@@ -1542,6 +1574,12 @@ function normalizeThread(value: unknown, now: string): ReviewThread | null {
         : {}),
       ...(msg.author === 'agent' && normalizePrComment(msg.prComment)
         ? { prComment: normalizePrComment(msg.prComment)! }
+        : {}),
+      ...((msg.author === 'agent' || by) && normalizeQuestions(msg.questions)
+        ? { questions: normalizeQuestions(msg.questions)! }
+        : {}),
+      ...(msg.author === 'reviewer' && !by && normalizeAnswers(msg.answers)
+        ? { answers: normalizeAnswers(msg.answers)! }
         : {}),
       ...(typeof msg.editedAt === 'string' ? { editedAt: msg.editedAt } : {}),
       ...(by ? { by } : {}),

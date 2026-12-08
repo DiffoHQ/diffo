@@ -7,6 +7,23 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+### Added
+
+- **The agent asks, you choose.** When a reply or comment leaves a decision
+  with you, the agent can put it as a question with choices
+  (`diffo reply --question '<json>'`, `diffo comment --question '<json>'`):
+  a card under its message with two to four options, a line on what each
+  costs, the agent's own pick marked, and **Other** for your words. Pick with
+  `1`–`4`, take the agent's pick with `Tab`, answer with `⌘↵`. A message
+  carries up to four questions, asked one at a time, and nothing is sent
+  before the last. **Skip** hands a call back to the agent. The thread reads
+  *needs your decision* while it waits and is not owed by the agent; your
+  answer is an ordinary reply, so it reaches the agent through its poll like
+  any other. The agent is told to ask this way whenever a decision is yours,
+  and a reply that lists options in prose gets a nudge in its ack. A reviewer
+  agent hands a thread to you the same way (`diffo reply --as <name>
+  --question '<json>'`); `--ask` stays for a question with no options.
+
 ### Fixed
 
 - **Your reply in a reviewer agent's thread gets one answer, not two.** Both

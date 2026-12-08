@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { fixturePr } from '../forge/fixture.js'
+import { liveQuestions } from '../shared/questions.js'
 import {
   liveSuggestion,
   REVIEWER_LIMITS,
@@ -15,7 +16,7 @@ import { DiffoDb } from './db.js'
 import { DeliveryQueue } from './delivery.js'
 import { createApp, type PrContext } from './index.js'
 import { planPublicLeg } from './pr/finish.js'
-import { REVIEWER_NEXT_STEP, reviewerDoctrineFor } from './prompt.js'
+import { buildThreadPrompt, REVIEWER_NEXT_STEP, reviewerDoctrineFor } from './prompt.js'
 import { ReviewStore } from './review.js'
 import { parseHubSnapshot } from './reviewers.js'
 import { ChangesetStore } from './store.js'
@@ -758,6 +759,59 @@ describe('reviewer agents — asking the human to decide', () => {
     await page(app, `/api/review/threads/${thread.id}/messages`, { text: 'keep it internal' })
     const back = review.get().threads[0]!
     expect(back.needsYou).toBeUndefined()
+  })
+
+  it("a reviewer agent's --question puts a card to the human and stops the thread, as --ask does", async () => {
+    const { app, review } = setup()
+    const thread = await comment(app, 'codex')
+    await authorReply(app, thread.id, 'kept it on purpose')
+    await reviewerPoll(app, 'codex')
+    const res = await cli(app, `/api/review/threads/${thread.id}/messages`, {
+      as: 'codex',
+      text: 'we disagree on who may call this',
+      questions: [{ q: 'Public or internal?', options: ['Public', 'Internal'], pick: 2 }],
+    })
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { asked: boolean; delivered: boolean }).asked).toBe(true)
+    const asked = review.get().threads[0]!
+    expect(asked.needsYou).toBe('reviewer')
+    const asking = liveQuestions(asked)!
+    expect(asking.by).toBe('codex')
+    expect(asking.questions?.items[0]).toMatchObject({ q: 'Public or internal?', pick: 1 })
+    expect(undeliveredThreadIds(review.get().threads)).toEqual([])
+    // The human answers on the card: their reply, and the thread moves again.
+    const answered = await page(
+      app,
+      `/api/review/threads/${thread.id}/messages/${asking.id}/answers`,
+      { answers: [{ picked: [1] }] },
+    )
+    expect(answered.status).toBe(200)
+    const back = review.get().threads[0]!
+    expect(back.needsYou).toBeUndefined()
+    expect(liveQuestions(back)).toBeNull()
+    expect(back.messages.at(-1)).toMatchObject({ text: 'Internal', answers: { to: asking.id } })
+    // The author agent is told whose questions the answer is to.
+    expect(buildThreadPrompt(back, { repo: { name: 'r', branch: 'main' } as never })).toMatch(
+      /reviewer agent "codex" asked/,
+    )
+    // The reviewer agent that asked hears the answer as it hears any word of
+    // the human's in its thread: with the author agent's answer to it.
+    await authorReply(app, thread.id, 'made it internal')
+    const heard = JSON.stringify(await reviewerPoll(app, 'codex'))
+    expect(heard).toContain('Internal')
+    expect(heard).toContain('made it internal')
+  })
+
+  it("the author agent's questions reach the reviewer agent with what was asked", async () => {
+    const { app } = setup()
+    const thread = await comment(app, 'codex')
+    await cli(app, `/api/review/threads/${thread.id}/messages`, {
+      author: 'agent',
+      text: "this one is the user's call",
+      questions: [{ q: 'Public or internal?', options: ['Public', 'Internal'] }],
+    })
+    const heard = JSON.stringify(await reviewerPoll(app, 'codex'))
+    expect(heard).toContain('Public or internal? (pick one')
   })
 
   it("the author agent's --ask works only in a reviewer agent's thread", async () => {

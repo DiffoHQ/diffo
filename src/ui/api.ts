@@ -1,6 +1,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useMemo, useRef } from 'react'
 import type { ReviewEvent } from '../forge/types.js'
+import type { QuestionAnswer } from '../shared/questions.js'
 import type {
   Anchor,
   Audience,
@@ -327,6 +328,18 @@ export const reviewApi = {
     patch<{ thread: ReviewThread } & DeliveryResult>(
       `/api/review/threads/${threadId}/messages/${messageId}`,
       { text, deliver },
+    ),
+  /** Answer the agent's questions on their card: one entry per question,
+   * null for one that was skipped. The answer is a reply, handed over like one. */
+  answerQuestions: (
+    threadId: string,
+    messageId: string,
+    answers: (QuestionAnswer | null)[],
+    deliver = true,
+  ) =>
+    post<{ thread: ReviewThread } & DeliveryResult>(
+      `/api/review/threads/${threadId}/messages/${messageId}/answers`,
+      { answers, deliver },
     ),
   setState: (threadId: string, state: 'open' | 'resolved') =>
     post<ReviewThread>(`/api/review/threads/${threadId}/state`, { state }),

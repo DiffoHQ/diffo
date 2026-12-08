@@ -68,6 +68,20 @@ for the batch. On a pull request `⌘.` picks the side first: a comment for
 GitHub, or a private question for the agent (see
 [Two kinds of comment](/guide/pr-review#two-kinds-of-comment)).
 
+## Answer the agent's questions
+
+With the focus on a question card (click it, or go to its thread from the
+rail):
+
+| Key | Action |
+| --- | --- |
+| `1`–`4` | Pick that option; the last number is **Other** |
+| `Tab` | Take the agent's pick, when it marked one |
+| `⌘↵` | Next question, or answer after the last |
+| `esc` | In **Other**: drop your own words |
+
+See [The agent asks, you choose](/guide/the-loop#the-agent-asks-you-choose).
+
 Multi-line comments are mouse grammar rather than keys: **drag** down the line
 numbers to select a range, **shift-click** a line number to move the open
 composer's free edge there, and the **▲/▼** on the composer's chip walk that

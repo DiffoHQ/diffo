@@ -37,6 +37,7 @@ import {
   parsePresetSettings,
   presetDefault,
 } from '../shared/presets.js'
+import { answerText, liveQuestions, parseAnswers, parseQuestions } from '../shared/questions.js'
 import {
   type Anchor,
   askedBy,
@@ -509,6 +510,9 @@ export function createApp(
   const DRAFTED_FOR_HUMAN =
     "the copilot agent drafted a comment for the pull request's author from your finding, so this thread is the human's now: they add, edit or dismiss it. Leave it; there is nothing more for you to do in it"
   const STOPPED = `this thread reached ${REVIEWER_LIMITS.rounds} rounds between the reviewer agent and the ${attachedAgentName(onPr)}, so it stopped and waits for the human reviewer: no agent may write in it until they reply or resolve it`
+  /** A message that asks carries its questions and nothing else to act on. */
+  const QUESTIONS_ALONE =
+    '--question hands the thread to the reviewer with one card to answer: send it without --more, --dismiss, --suggest-reply or --pr-comment'
   /** Why a stopped thread is the human's: an agent asked them, or the rounds ran out. */
   const stoppedWhy = (thread: ReviewThread): string =>
     askedBy(thread)
@@ -748,6 +752,29 @@ export function createApp(
     return live
   }
 
+  /**
+   * The human's reply is written (typed in the reply box, or picked on a
+   * question card): take the thread up and hand it over, unless they held it.
+   */
+  const handReply = (written: ReviewThread, deliver: boolean) => {
+    let thread = written
+    // Replying to the agent's own comment takes it up: the agent already knows
+    // the thread, so the reply IS the hand-over — one click, not Reply then Send.
+    // A reviewer-started thread stays open for its Send or the finish batch.
+    if (deliver && thread.state === 'open' && startedByAgent(thread)) {
+      thread = review?.send(thread.id) ?? thread
+    }
+    let delivered = false
+    if (deliver && (thread.state === 'sent' || thread.state === 'addressed')) {
+      delivered = deliverThreads([thread.id])
+      // The queued prompt carries the whole thread, held lines included — the
+      // hand-over is as real as Send's, so the flag must not outlive it.
+      review?.clearWithheld([thread.id])
+      thread = review?.get().threads.find((t) => t.id === thread.id) ?? thread
+    }
+    return { thread, delivered, presence: queue?.presence() ?? 'waiting' }
+  }
+
   app.get('/api/review', (c) => {
     if (!review) return c.json({ error: 'review unavailable' }, 503)
     return c.json(review.get())
@@ -874,11 +901,18 @@ export function createApp(
       if (body?.prComment !== undefined && !ctx.pr) {
         return c.json({ error: 'a suggested PR comment needs a pull request under review' }, 400)
       }
+      const asks = parseQuestions(body?.questions)
+      if (!asks.ok) return c.json({ error: asks.error }, 400)
+      const suggestedReply = parseSuggestedReply(body?.suggestedReply)
+      if (asks.items.length > 0 && (suggestedReply || prComment)) {
+        return c.json({ error: QUESTIONS_ALONE }, 400)
+      }
       const capture = store ? captureAnchor(store.get(), anchor) : null
       return c.json(
         review.createThread(anchor, text, capture, undefined, 'agent', {
-          suggestedReply: parseSuggestedReply(body?.suggestedReply),
+          suggestedReply,
           ...(prComment ? { prComment } : {}),
+          ...(asks.items.length > 0 ? { questions: asks.items } : {}),
         }),
       )
     }
@@ -1461,6 +1495,16 @@ export function createApp(
       }
       const art = checkArtifacts(text).errors
       if (art.length > 0) return c.json({ error: art.join('; ') }, 400)
+      // A reviewer agent's questions are for the human, like `--ask`, with the
+      // choices on a card under its reply.
+      const asks = parseQuestions(body?.questions)
+      if (!asks.ok) return c.json({ error: asks.error }, 400)
+      if (asks.items.length > 0 && isPublic(current)) {
+        return c.json(
+          { error: 'this thread is a comment on the pull request; questions go in a private one' },
+          400,
+        )
+      }
       const thread = review.addMessage(
         id,
         'reviewer',
@@ -1471,11 +1515,14 @@ export function createApp(
         undefined,
         undefined,
         who.name,
+        false,
+        asks.items.length > 0 ? { questions: asks.items } : {},
       )
       if (!thread) return c.json({ error: 'no such thread' }, 404)
-      // A question for the human (`--ask`): the thread stops for their
-      // decision, and the author agent is not handed it meanwhile.
-      if (body?.ask === true) {
+      // A question for the human (`--ask`, or choices with `--question`): the
+      // thread stops for their decision, and the author agent is not handed
+      // it meanwhile.
+      if (body?.ask === true || asks.items.length > 0) {
         const asked = review.askHuman(id, 'reviewer') ?? thread
         hub.log(who.name, 'asked', `asked you to decide on ${describeAnchor(thread.anchor)}`, id)
         return c.json({
@@ -1550,6 +1597,28 @@ export function createApp(
       if (body?.prComment !== undefined && !ctx.pr) {
         return c.json({ error: 'a suggested PR comment needs a pull request under review' }, 400)
       }
+      // Questions hand the thread to the reviewer: the reply is whole, it is
+      // not a promise of more, and their card is the only one under it.
+      const asks = parseQuestions(body?.questions)
+      if (!asks.ok) return c.json({ error: asks.error }, 400)
+      const questions = asks.items
+      const suggestedReply = parseSuggestedReply(body?.suggestedReply)
+      if (questions.length > 0) {
+        if (isPublic(answered)) {
+          return c.json(
+            {
+              error: 'this thread is a comment on the pull request; questions go in a private one',
+            },
+            400,
+          )
+        }
+        if (answered.state === 'resolved') {
+          return c.json({ error: 'this thread is resolved; there is nothing to ask' }, 409)
+        }
+        if (more || dismissing || suggestedReply || prComment) {
+          return c.json({ error: QUESTIONS_ALONE }, 400)
+        }
+      }
       const waitedMs = queue?.agentReplied(id, more) ?? null
       const seenThroughMs = waitedMs === null ? undefined : Date.now() - waitedMs
       const thread = review.addMessage(
@@ -1559,14 +1628,17 @@ export function createApp(
         false,
         seenThroughMs,
         more,
-        parseSuggestedReply(body?.suggestedReply),
+        suggestedReply,
         prComment,
         undefined,
         dismissing,
+        questions.length > 0 ? { questions } : {},
       )
       if (!thread) return c.json({ error: 'no such thread' }, 404)
       if (waitedMs !== null) review.annotateAgentReplies([thread.id], waitedMs)
-      if (asking) {
+      // Between two agents a question for the human stops the thread for
+      // them, as --ask does: the reviewer agent is not handed it meanwhile.
+      if (asking || (questions.length > 0 && openedByReviewerAgent(answered) !== null)) {
         return c.json({
           thread: review.askHuman(id, 'author') ?? thread,
           delivered: false,
@@ -1583,27 +1655,44 @@ export function createApp(
       return c.json({ thread: replied, delivered: false, presence: queue?.presence() ?? 'waiting' })
     }
     const deliver = body?.deliver !== false
-    let thread = review.addMessage(c.req.param('id'), 'reviewer', text, !deliver)
+    const thread = review.addMessage(c.req.param('id'), 'reviewer', text, !deliver)
     if (!thread) return c.json({ error: 'no such thread' }, 404)
-    // Replying to the agent's own comment takes it up: the agent already knows
-    // the thread, so the reply IS the hand-over — one click, not Reply then Send.
-    // A reviewer-started thread stays open for its Send or the finish batch.
-    if (deliver && thread.state === 'open' && startedByAgent(thread)) {
-      thread = review.send(thread.id) ?? thread
+    return c.json(handReply(thread, deliver))
+  })
+
+  // The reviewer answers the agent's questions on their card: one entry per
+  // question, in order, `{ picked, other }` or null for one they skipped. The
+  // answer is their reply in the thread, said in words for the agent and kept
+  // as choices for the card, and it is handed over like any reply.
+  app.post('/api/review/threads/:id/messages/:messageId/answers', async (c) => {
+    if (!review) return c.json({ error: 'review unavailable' }, 503)
+    const body = await c.req.json().catch(() => null)
+    const id = c.req.param('id')
+    const messageId = c.req.param('messageId')
+    const current = review.get().threads.find((t) => t.id === id)
+    if (!current) return c.json({ error: 'no such thread' }, 404)
+    const asked = liveQuestions(current)
+    if (asked?.id !== messageId || !asked.questions) {
+      return c.json({ error: 'those questions are no longer open' }, 409)
     }
-    let delivered = false
-    if (deliver && (thread.state === 'sent' || thread.state === 'addressed')) {
-      delivered = deliverThreads([thread.id])
-      // The queued prompt carries the whole thread, held lines included — the
-      // hand-over is as real as Send's, so the flag must not outlive it.
-      review.clearWithheld([thread.id])
-      thread = review.get().threads.find((t) => t.id === thread!.id) ?? thread
-    }
-    return c.json({
-      thread,
-      delivered,
-      presence: queue?.presence() ?? 'waiting',
-    })
+    const items = parseAnswers(body?.answers, asked.questions.items)
+    if (!items) return c.json({ error: 'the answers do not fit the questions' }, 400)
+    const deliver = body?.deliver !== false
+    const thread = review.addMessage(
+      id,
+      'reviewer',
+      answerText(asked.questions.items, items),
+      !deliver,
+      undefined,
+      false,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      { answers: { to: messageId, items } },
+    )
+    if (!thread) return c.json({ error: 'no such thread' }, 404)
+    return c.json(handReply(thread, deliver))
   })
 
   // The reviewer rewrites one of their own messages (see `ReviewStore.editMessage`).

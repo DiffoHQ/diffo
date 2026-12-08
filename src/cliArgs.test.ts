@@ -198,6 +198,53 @@ describe('parseCliArgs — agent verbs', () => {
     expect(parseCliArgs(['end', '--suggest-reply', 'x'])).toMatchObject({ kind: 'error' })
   })
 
+  it('reply and comment take --question as JSON, once per question; a bad one says what to send', () => {
+    const where =
+      '{"q": "Where does it go?", "options": ["Table: a row", "Queue: retries"], "pick": 1}'
+    const which = '{"q": "Which tests?", "options": ["Empty", "Deep"], "multi": true}'
+    expect(
+      parseCliArgs(['reply', 't-1', '-m', 'two ways', '--question', where, '--question', which]),
+    ).toMatchObject({
+      kind: 'reply',
+      questions: [
+        { q: 'Where does it go?', options: ['Table: a row', 'Queue: retries'], pick: 1 },
+        { q: 'Which tests?', options: ['Empty', 'Deep'], multi: true },
+      ],
+    })
+    expect(parseCliArgs(['comment', 'a.ts', '-m', 'x', '--question', where])).toMatchObject({
+      kind: 'comment',
+      questions: [{ q: 'Where does it go?' }],
+    })
+    // No questions, no field: the command reads as it did before.
+    expect(parseCliArgs(['reply', 't-1', '-m', 'x'])).not.toHaveProperty('questions')
+    const refused = (argv: string[]) => {
+      const parsed = parseCliArgs(argv)
+      return parsed.kind === 'error' ? parsed.message : null
+    }
+    expect(refused(['reply', 't-1', '-m', 'x', '--question', 'which?'])).toMatch(/is not JSON/)
+    expect(
+      refused(['reply', 't-1', '-m', 'x', '--question', '{"q": "x?", "options": ["a"]}']),
+    ).toMatch(/2 to 4 options/)
+    expect(refused(['reply', 't-1', '-m', 'x', '--question', where, '--more'])).toMatch(/--more/)
+    expect(refused(['reply', 't-1', '-m', 'x', '--question', where, '--dismiss'])).toMatch(
+      /--dismiss/,
+    )
+    expect(
+      refused(['reply', 't-1', '-m', 'x', '--question', where, '--suggest-reply', 'a']),
+    ).toMatch(/--suggest-reply/)
+    expect(refused(['poll', '--question', where])).toMatch(/takes no --question/)
+  })
+
+  it('a reviewer agent asks with --question on a reply, never on a comment', () => {
+    const where = '{"q":"Public or internal?","options":["Public","Internal"]}'
+    expect(
+      parseCliArgs(['reply', 't-1', '--as', 'codex', '-m', 'x', '--question', where]),
+    ).toMatchObject({ kind: 'reply', as: 'codex', questions: [JSON.parse(where)] })
+    const comment = parseCliArgs(['comment', '--as', 'codex', '-m', 'x', '--question', where])
+    expect(comment).toMatchObject({ kind: 'error' })
+    expect((comment as { message: string }).message).toMatch(/reply <threadId> --as/)
+  })
+
   it('reply and comment take --pr-comment, multi-line and trimmed; other verbs refuse it', () => {
     expect(
       parseCliArgs([

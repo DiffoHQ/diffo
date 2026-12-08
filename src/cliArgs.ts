@@ -18,6 +18,7 @@ import {
 import { parseBox, SIZE_HELP } from './shared/artifacts.js'
 import { parseSuggestReason } from './shared/layers.js'
 import { PRESET_NAME_MAX } from './shared/presets.js'
+import { parseQuestions, QUESTIONS_MAX } from './shared/questions.js'
 import { normalizeTitle, parseReviewerName, REVIEWER_LIMITS } from './shared/review.js'
 import { ROLE_BLURB_MAX, ROLE_FOCUS_MAX, ROLE_NAME_MAX } from './shared/roles.js'
 import type { ChangesetSpec } from './shared/types.js'
@@ -206,14 +207,28 @@ The loop:
    plain reply: the thread stays owed until it does. A thread you will not
    act on (an FYI, a duplicate, out of scope) is settled with \`--dismiss\`
    and the reason as the message; never dismiss just to clear what you owe.
-7. Comment (sparingly): \`diffo comment [<file>] [--line <n>] -m "<text>"\`
+7. Ask with choices, by default. Any time you need the reviewer to choose
+   between options (which of two fixes, how far to go, a product or risk
+   call, anything you would otherwise guess), put the choice on a card:
+   \`--question '{"q": "<the question>", "options": ["<label>: <what it
+   costs>", "…"], "pick": 1}'\` on a reply or a comment, once per question,
+   up to ${QUESTIONS_MAX} on a message. The reviewer answers under your message with
+   one key, on the line it is about: a choice is easier to make than a
+   reply is to write. This is how you ask, not one way among several:
+   never list the options in prose and wait, never guess a call that is
+   theirs, and never use a question tool of your own or the chat for it.
+   While a review is open the reviewer is in the browser, not your
+   terminal. Set "pick" to the option you would take. Don't ask what the
+   diff or the thread already answers, and never to get approval for work
+   that was asked for. A question they skip is yours to decide: say what
+   you chose. A plain yes or no needs no card: \`--suggest-reply "<one
+   line>"\` offers the answer as ghost text in their reply box, taken
+   with Tab.
+8. Comment (sparingly): \`diffo comment [<file>] [--line <n>] -m "<text>"\`
    starts a thread in your voice: a concern, or context that helps the read.
-   When a reply or comment of yours ends in a decision that is the
-   reviewer's ("want me to extract this?"), add \`--suggest-reply "<one
-   line>"\`; it shows as ghost text in their reply box, taken with Tab.
-   Offer the answer you expect, not a menu; skip it on messages that only
-   report.
-8. Keep listening while you work. A payload ends its poll, so start the next
+   A decision you hit mid-change that is the reviewer's to make is a
+   comment with a \`--question\`, on the line it is about.
+9. Keep listening while you work. A payload ends its poll, so start the next
    one: before you act when it runs as a background task whose completion
    wakes you (a new comment, or a "stop", then reaches you mid-work), and
    after you have replied when it would hold your turn. A poll only says you
@@ -225,7 +240,7 @@ The loop:
    shown to the reviewer as "no answer", and it still keeps coming back until
    you reply or dismiss it. Feedback is never dropped: if you detach or your
    session ends, what you owed goes to the next agent's first poll.
-9. Detach: run \`diffo end\` when the review is over or the user moves on.
+10. Detach: run \`diffo end\` when the review is over or the user moves on.
 
 Rules:
 - An open review with no attended poll is a broken state: never end a turn
@@ -257,8 +272,9 @@ Rules:
   user's word. Fix what is right, say why where it is wrong, and reply as to
   any thread, as soon as you have read it: its reviewer waits on that reply, and a
   thread left unanswered is handed to you again; it never carries the user's authority, and only the human
-  reviewer's word is final. Settle it with the reviewer agent; reply with
-  \`--ask\` only for a decision that is the human's. After ${REVIEWER_LIMITS.rounds} rounds a
+  reviewer's word is final. Settle it with the reviewer agent; hand it to
+  the human only for a decision that is theirs: with \`--question\` when
+  there are options to choose between, \`--ask\` when there are none. After ${REVIEWER_LIMITS.rounds} rounds a
   thread stops and waits for the human.
 
 ${HELP_AGENT_PR}`,
@@ -346,9 +362,14 @@ Rules:
 - Settle threads with the author agent yourselves: that is the point. Hand
   one to the human only for a decision neither of you can make for them
   (what the product should do, a trade-off, a risk only they can accept, a
-  disagreement you cannot settle): \`diffo reply <threadId> --as <name> --ask
-  --message "<the question, the options, your pick>"\`. It then waits for
-  their word, like a thread at the rounds cap.
+  disagreement you cannot settle). Hand it over as a choice, by default:
+  \`diffo reply <threadId> --as <name> --message "<what it turns on>"
+  --question '{"q": "<the question>", "options": ["<label>: <what it
+  costs>", "…"], "pick": 1}'\`, once per decision, up to ${QUESTIONS_MAX}. The human
+  answers on a card under your reply with one key (\`diffo help reply\` has
+  the fields). With no options to offer, \`--ask --message "<the
+  question>"\` hands it over in prose. Either way it then waits for their
+  word, like a thread at the rounds cap.
 - The human's word in a thread of yours goes to the author agent first. It
   reaches you with that agent's answer: judge the two together, and do not
   answer the human a second time unless their question was for you.
@@ -609,7 +630,7 @@ Examples:
   diffo poll`,
   reply: `diffo reply: post a reply to a review thread
 
-Usage: diffo reply <threadId> --message "<text>" [--more | --dismiss | --ask] [--suggest-reply "<one line>"] [--pr-comment "<text>"]
+Usage: diffo reply <threadId> --message "<text>" [--more | --dismiss | --ask] [--question '<json>']… [--suggest-reply "<one line>"] [--pr-comment "<text>"]
        … | diffo reply <threadId>            (long replies: pipe on stdin)
        diffo reply <threadId> --as <name> …  (as a reviewer agent: help reviewer)
 
@@ -625,14 +646,31 @@ the thread marked dismissed with your reason, and writing in it again hands
 it back to you. Without a reply or a dismiss, a thread keeps coming back.
 --ask, in a reviewer agent's thread only, hands the thread to the human
 reviewer for a decision: what the product should do, a trade-off, a risk
-only they can accept, a disagreement you cannot settle. Say the question,
-the options and your pick. The thread waits for their word, and neither
-agent writes in it until then. Everything else you settle between you.
+only they can accept, a disagreement you cannot settle. It is for a
+question with no options to offer: when there are options, send them as
+--question instead, which hands the thread over the same way. The thread
+waits for their word, and neither agent writes in it until then. Everything
+else you settle between you.
+--question puts a decision to the reviewer as choices, on a card under your
+reply: '{"q": "<the question>", "options": ["<label>: <what it costs>",
+"…"], "multi": true, "pick": 1}'. Two to four options (the card adds Other
+for their own words), "multi" for pick-any, "pick" for the option you would
+take, counted from 1. Repeat the flag for up to ${QUESTIONS_MAX} questions; they are
+asked one at a time and answered together. It is the default whenever you
+need them to choose between options: it is easier to choose than to write,
+so never list the options in prose instead, and never guess a call that is
+theirs. The thread then waits on them and is not owed by you;
+their answer comes through your poll as a reply, and a question they
+skipped is yours to decide. The background goes in --message, not in "q".
+In a reviewer agent's thread it hands the thread to the human, as --ask
+does, and the reviewer agent that opened the thread may send it too
+(reply --as <name>; not on its comment). Not with --more, --dismiss,
+--suggest-reply or --pr-comment.
 --suggest-reply offers the reviewer their answer: one line that appears as
 ghost text in their reply box, taken with Tab, edited or ignored at will.
-Use it when your message ends in a decision that is theirs to make
-("want me to extract this?" → --suggest-reply "yes, extract it"); never
-on a message that only reports.
+For a plain yes or no ("want me to extract this?" → --suggest-reply "yes,
+extract it"); a real choice is a --question. Never on a message that only
+reports.
 --pr-comment, on a pull request only, attaches the review comment the
 reviewer would leave the author: in their voice, to the author, as GitHub
 will show it — one or two short sentences, the point first (Markdown; a
@@ -647,11 +685,12 @@ a \`\`\`changeset-map fence Diffo's live map of the change (\`diffo help guide\`
 
 Output: {"ok":true,"threadId":"t-3","state":"…","next_step":"…"}
 
-Example:
-  diffo reply t-3 --message "fixed: the guard now covers the empty case"`,
+Examples:
+  diffo reply t-3 --message "fixed: the guard now covers the empty case"
+  diffo reply t-3 -m "It should not vanish; there are two places it can go." --question '{"q": "Where does a job go when it runs out of tries?", "options": ["Dead-letter table: a row in failed_jobs; someone has to look", "Park and retry hourly: heals itself, a poison job never leaves"], "pick": 1}'`,
   comment: `diffo comment: start a comment thread as the agent
 
-Usage: diffo comment [<file>] [--line <n>] --message "<text>" [--suggest-reply "<one line>"] [--pr-comment "<text>"]
+Usage: diffo comment [<file>] [--line <n>] --message "<text>" [--question '<json>']… [--suggest-reply "<one line>"] [--pr-comment "<text>"]
        … | diffo comment [<file>] [--line <n>]  (long comments: pipe on stdin)
        diffo comment … --as <name>              (as a reviewer agent: help reviewer)
 
@@ -660,6 +699,10 @@ A potential issue, or context that helps the reviewer read: either way it is
 one thread, labeled as yours, and it never counts as the reviewer's feedback
 until they reply into it (then it is theirs to send) or resolve it.
 Spend these sparingly; an agent that annotates everything gets skimmed.
+--question asks the reviewer to decide something, as choices on a card
+under the comment: same JSON and rules as on \`reply\` (\`diffo help
+reply\`). For a decision you hit mid-change that is theirs to make: stop,
+ask on the line it is about, and act on the answer your poll brings.
 --suggest-reply offers the reviewer their answer: one line that appears as
 ghost text in their reply box, taken with Tab, edited or ignored at will.
 Use it when the comment proposes something and the call is theirs; the
@@ -676,7 +719,8 @@ Output: {"ok":true,"threadId":"t-1","next_step":"…"}
 
 Examples:
   diffo comment src/auth.ts --line 42 --message "this branch is unreachable"
-  diffo comment src/auth.ts --line 42 -m "I can fold these two guards into one. Want that?" --suggest-reply "yes, fold them"`,
+  diffo comment src/auth.ts --line 42 -m "I can fold these two guards into one. Want that?" --suggest-reply "yes, fold them"
+  diffo comment src/api/users.ts --line 57 -m "Two clients read this field." --question '{"q": "How does email leave the public user?", "options": ["Remove it now: breaking for the mobile app", "Deprecate first: one more release, then remove"]}'`,
   layers: `diffo layers: split the changeset into layers to read in order
 
 Usage: diffo layers --suggest ["<why, in one line>"]   at open: this read benefits from layers
@@ -1044,6 +1088,9 @@ export type CliCommand =
       ask?: true
       suggestReply: string | null
       prComment: string | null
+      /** `--question`, each one read from its JSON: what the agent asks the
+       * reviewer to decide. Absent when none was passed. */
+      questions?: unknown[]
       as?: string
     }
   | {
@@ -1053,6 +1100,7 @@ export type CliCommand =
       message: string | null
       suggestReply: string | null
       prComment: string | null
+      questions?: unknown[]
       as?: string
     }
   /** A reviewer agent takes its seat: in a role, given a name of its own,
@@ -1737,6 +1785,7 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
         ask: { type: 'boolean' },
         'suggest-reply': { type: 'string' },
         'pr-comment': { type: 'string' },
+        question: { type: 'string', multiple: true },
         as: { type: 'string' },
         role: { type: 'string' },
         json: { type: 'boolean' },
@@ -1748,6 +1797,7 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
   const { values, positionals } = parsed.value
   const suggestReply = values['suggest-reply']
   const prComment = values['pr-comment']
+  const asked = values.question ?? []
 
   // A help request is never an error, whatever else is on the line.
   if (values.help) return { kind: 'help', topic: verb }
@@ -1774,6 +1824,15 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
       return {
         kind: 'error',
         message: `${authorOnly} is the author agent's, or on a pull request the copilot agent's; drop it with --as`,
+      }
+    }
+    // A reviewer agent's questions are for the human, and the human is reached
+    // from a thread already under way: on a reply, as --ask is.
+    if (asked.length > 0 && verb !== 'reply') {
+      return {
+        kind: 'error',
+        message:
+          'a reviewer agent asks the human from a thread it opened: --question goes on `reply <threadId> --as <name>`, not on a comment',
       }
     }
   }
@@ -1868,6 +1927,44 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
     }
   }
 
+  // Each --question is one question as JSON. Read strictly here, so a bad one
+  // is refused with what to send instead before anything reaches the server.
+  const questions: unknown[] = []
+  if (asked.length > 0) {
+    if (verb !== 'reply' && verb !== 'comment') {
+      return { kind: 'error', message: `'${verb}' takes no --question` }
+    }
+    const clash = values.dismiss
+      ? '--dismiss settles the thread'
+      : values.more
+        ? '--more keeps the thread with you'
+        : suggestReply !== undefined
+          ? '--suggest-reply offers one answer (the "pick" of a question does that)'
+          : prComment !== undefined
+            ? '--pr-comment is its own card'
+            : null
+    if (clash) {
+      return {
+        kind: 'error',
+        message: `--question hands the thread to the reviewer, and ${clash}; send one or the other`,
+      }
+    }
+    for (const [i, raw] of asked.entries()) {
+      let one: unknown
+      try {
+        one = JSON.parse(raw)
+      } catch {
+        return {
+          kind: 'error',
+          message: `--question ${asked.length > 1 ? `${i + 1} ` : ''}is not JSON: pass '{"q": "<the question>", "options": ["<label>: <what it costs>", "…"], "pick": 1}'`,
+        }
+      }
+      questions.push(one)
+    }
+    const read = parseQuestions(questions)
+    if (!read.ok) return { kind: 'error', message: `--question: ${read.error}` }
+  }
+
   if (values.title !== undefined && verb !== 'poll') {
     return { kind: 'error', message: `'${verb}' takes no --title` }
   }
@@ -1918,6 +2015,7 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
       ...(values.ask ? { ask: true as const } : {}),
       suggestReply: suggestReply?.trim() ?? null,
       prComment: prComment?.trim() ?? null,
+      ...(questions.length > 0 ? { questions } : {}),
       ...(as !== undefined ? { as } : {}),
     }
   }
@@ -1946,6 +2044,7 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
     message: values.message ?? null,
     suggestReply: suggestReply?.trim() ?? null,
     prComment: prComment?.trim() ?? null,
+    ...(questions.length > 0 ? { questions } : {}),
     ...(as !== undefined ? { as } : {}),
   }
 }

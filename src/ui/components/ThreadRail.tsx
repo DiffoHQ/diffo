@@ -13,6 +13,7 @@ import { reviewerHue, useReviewers } from '../actors.js'
 import { shortAgo } from '../markdown.js'
 import { usePr } from '../prMode.js'
 import {
+  asksYou,
   bySection,
   bySide,
   involves,
@@ -146,7 +147,7 @@ function Row({
             <>
               <span className="crow-sep">·</span>
               <span
-                className={`crow-state crow-state-${item.thread.needsYou ? 'needs' : item.turn}`}
+                className={`crow-state crow-state-${asksYou(item.thread) ? 'needs' : item.turn}`}
               >
                 {stateLine(item)}
               </span>
@@ -179,6 +180,9 @@ function stateLine(item: ThreadItem): string {
           ? 'needs your decision'
           : `needs you · ${REVIEWER_LIMITS.rounds} rounds`
       }
+      // The agent's questions wait on a card: louder than "answered", which
+      // is what its reply would otherwise read as.
+      if (asksYou(item.thread)) return 'needs your decision'
       // A silent code edit is an answer too, and "answered" over a thread with no
       // reply in it reads as a missing message, not a fix.
       if (item.outcome === 'changed') return 'changed the code, no reply'

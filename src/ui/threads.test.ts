@@ -65,6 +65,24 @@ describe('isUnsent', () => {
   })
 })
 
+describe('threadTurn — the agent asks with choices', () => {
+  const questions = { items: [{ q: 'A or B?', options: [{ label: 'A' }, { label: 'B' }] }] }
+
+  it('open questions are your turn, even on a comment of the agent’s you never took up', () => {
+    const opened = thread({ state: 'open', messages: [msg('agent', 'which?', { questions })] })
+    expect(threadTurn(opened)).toBe('yours')
+    expect(needsYou(threadItems([opened]))).toHaveLength(1)
+    // Without them it is the agent speaking, not a decision waiting on you.
+    expect(threadTurn(thread({ state: 'open', messages: [msg('agent')] }))).toBe('proposed')
+  })
+
+  it('answered in the thread, they wait on nobody', () => {
+    const replied = thread({ messages: [msg('agent', 'which?', { questions }), msg('reviewer')] })
+    expect(threadTurn(replied)).toBe('agent')
+    expect(needsYou(threadItems([replied]))).toHaveLength(0)
+  })
+})
+
 describe('threadTurn — a reply you kept', () => {
   it('a withheld reply is Not sent, never "waiting on the agent"', () => {
     const held = thread({

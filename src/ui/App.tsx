@@ -458,6 +458,8 @@ function useReviewActions(): ReviewActions {
       reopen: (id) => reviewApi.setState(id, 'open').then(refresh),
       remove: (id) => reviewApi.remove(id).then(refresh),
       dismissPrComment: (id, messageId) => reviewApi.dismissPrComment(id, messageId).then(refresh),
+      answer: (id, messageId, answers) =>
+        reviewApi.answerQuestions(id, messageId, answers).then(refresh),
     }
   }, [client])
 }

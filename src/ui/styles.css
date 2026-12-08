@@ -9565,6 +9565,383 @@ button.sym-def:focus-visible .sym-pv-open {
   opacity: 0.7;
 }
 
+/* ---------- the agent's questions, under its message ---------- */
+/* One card, the shape of Claude's own question dialog: the question is the
+   head, the options are rows, Other is the last row, and Skip / Next live in
+   the card's own foot. Amber is the agent's voice (the suggested PR comment
+   wears GitHub's blue the same way); a selected row is --acc, where you are. */
+.ask {
+  margin: var(--s-3) 0 var(--s-2) 30px;
+  max-width: 88ch;
+  border: 1px solid var(--attn-line);
+  border-left: 3px solid var(--attn);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.ask-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
+  background: var(--attn-wash);
+  color: var(--ink);
+  font-size: var(--t-13);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.ask-head > svg {
+  margin-top: 3px;
+  color: var(--attn);
+}
+
+.ask-q {
+  flex: 1;
+  min-width: 0;
+}
+
+.ask-head code {
+  background: color-mix(in srgb, var(--attn) 12%, transparent);
+}
+
+/* "2 of 3", with a way back: an answer already given is kept. */
+.ask-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: -1px 0;
+  color: var(--ink-3);
+  font-size: var(--t-12);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ask-pager button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.ask-pager button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--attn) 14%, transparent);
+}
+
+.ask-pager button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.ask-prev svg {
+  transform: rotate(90deg);
+}
+
+.ask-next svg {
+  transform: rotate(-90deg);
+}
+
+.ask-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s-1);
+}
+
+.ask-opt {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--s-3);
+  width: 100%;
+  padding: 7px var(--s-3);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ask-opt:hover {
+  background: var(--fill);
+}
+
+.ask-opt:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: -2px;
+}
+
+.ask-opt:is([aria-pressed="true"], [data-checked]) {
+  background: var(--acc-wash);
+  box-shadow: inset 0 0 0 1px var(--acc-line);
+}
+
+.ask-opt .kbd {
+  margin-top: 1px;
+  min-width: 1.1em;
+  text-align: center;
+}
+
+.ask-mark {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  padding: 0;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 50%;
+  background: none;
+  color: var(--acc-fg);
+}
+
+button.ask-mark {
+  cursor: pointer;
+}
+
+.ask-multi .ask-mark {
+  border-radius: 4px;
+}
+
+.ask-mark svg {
+  width: 10px;
+  height: 10px;
+  visibility: hidden;
+}
+
+.ask-opt:is([aria-pressed="true"], [data-checked]) .ask-mark {
+  border-color: var(--acc);
+  background: var(--acc);
+}
+
+.ask-multi .ask-opt:is([aria-pressed="true"], [data-checked]) .ask-mark svg {
+  visibility: visible;
+}
+
+.ask-opt:is([aria-pressed="true"], [data-checked]) .ask-mark::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--acc-fg);
+}
+
+/* Pick any: the mark is a box and its tick, not a dot. */
+.ask-multi .ask-mark::after {
+  display: none;
+}
+
+:not(.ask-multi) > .ask-options .ask-mark svg {
+  display: none;
+}
+
+.ask-label {
+  display: block;
+  font-size: var(--t-13);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.ask-detail {
+  display: block;
+  font-size: var(--t-125);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.ask code,
+.ask-chose code,
+.ask-answers-q code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--fill);
+}
+
+/* Other: the last row, always there. Picked, it is a field. */
+.ask-other-input {
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  margin-top: var(--s-1);
+  padding: 5px var(--s-3);
+  border: 1px solid var(--acc-line);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--t-13);
+  line-height: 1.45;
+  resize: none;
+  field-sizing: content;
+}
+
+.ask-other-input:focus {
+  outline: none;
+  border-color: var(--acc);
+}
+
+.ask-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 1px;
+  padding: 2px var(--s-2);
+  border-radius: var(--r-pill);
+  background: var(--attn-wash);
+  color: var(--attn);
+  font-size: var(--t-11);
+  white-space: nowrap;
+}
+
+/* The card's own foot: the way out of a question is part of the question. */
+.ask-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 6px var(--s-3) 6px var(--s-4);
+  border-top: 1px solid var(--attn-line);
+  background: color-mix(in srgb, var(--attn-wash) 35%, var(--paper));
+}
+
+.ask-foot-keys {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-right: auto;
+  color: var(--ink-3);
+  font-size: var(--t-11);
+}
+
+/* Answered, skipped or closed: one line, so a folded thread never hides that
+   something was asked. The chevron unfolds what was offered. */
+.ask-done {
+  font-size: var(--t-125);
+  color: var(--ink-2);
+  background: color-mix(in srgb, var(--attn-wash) 25%, var(--paper));
+}
+
+.ask-done-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 3px var(--s-4) 3px var(--s-2);
+}
+
+.ask-done-line > svg {
+  color: var(--attn);
+}
+
+.ask-done-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask-done-status {
+  color: var(--ink-3);
+}
+
+.ask-done-body {
+  border-top: 1px solid var(--attn-line);
+  background: var(--paper);
+}
+
+.ask-done-q {
+  display: block;
+  padding: var(--s-3) var(--s-4) 0;
+  color: var(--ink);
+  font-size: var(--t-125);
+  font-weight: 600;
+}
+
+.ask-done .ask-opt {
+  cursor: default;
+}
+
+.ask-done .ask-opt:hover {
+  background: none;
+}
+
+.ask-done .ask-opt[data-checked]:hover {
+  background: var(--acc-wash);
+}
+
+.ask-done .ask-opt:not([data-checked]) {
+  opacity: 0.6;
+}
+
+.ask-unanswered .ask-done-text {
+  opacity: 0.7;
+}
+
+/* The reviewer's answer, in their own message: each choice a chip, Other as
+   their words. Several questions: one row each, the question said small. */
+.ask-chose {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin: 1px 0 2px;
+}
+
+.ask-chose > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px var(--s-3) 2px var(--s-2);
+  border-radius: var(--r-pill);
+  background: var(--acc-wash);
+  box-shadow: inset 0 0 0 1px var(--acc-line);
+  color: var(--ink);
+  font-size: var(--t-13);
+  font-weight: 600;
+}
+
+.ask-chose svg {
+  width: 11px;
+  height: 11px;
+  color: var(--acc);
+}
+
+.ask-answers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.ask-answers-q {
+  display: block;
+  color: var(--ink-3);
+  font-size: var(--t-125);
+  line-height: 1.5;
+}
+
+/* Other, in the reviewer's message: their words, like any reply. */
+.ask-own {
+  display: block;
+  white-space: pre-wrap;
+}
+
+.ask-skipped {
+  color: var(--ink-3);
+  font-size: var(--t-13);
+  font-style: italic;
+}
+
 .cmt-origin {
   color: var(--ink-3);
 }
