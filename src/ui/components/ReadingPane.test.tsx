@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fixturePr } from '../../forge/fixture.js'
 import type { ReviewThread } from '../../shared/review.js'
@@ -1001,6 +1001,42 @@ describe('ReadingPane in layer mode', () => {
       // A jump lands on hunk-2: the run opens on its own.
       rerender(<ReadingPane files={[FILES[0]!]} layer={view({ parts })} selectedId="hunk-2" />)
       expect(cards(container)).toEqual(['hunk-1', 'hunk-2'])
+    })
+
+    it('keeps context folded if Whole file is closed before its content arrives', async () => {
+      const response = Promise.withResolvers<Response>()
+      const fetchFile = vi.fn(() => response.promise)
+      vi.stubGlobal('fetch', fetchFile)
+      try {
+        const file = {
+          ...FILES[0]!,
+          hunks: [
+            {
+              ...hunk('src/b.ts', 'hunk-1', [
+                { kind: 'add', oldNo: null, newNo: 5, text: 'changed' },
+              ]),
+              oldStart: 4,
+              newStart: 5,
+            },
+            FILES[0]!.hunks[1]!,
+          ],
+        }
+        const { container } = render(<ReadingPane files={[file]} layer={view({ parts })} />)
+        const whole = container.querySelector('.file-whole')!
+
+        fireEvent.click(whole)
+        expect(fetchFile).toHaveBeenCalledOnce()
+        fireEvent.click(whole)
+        await act(async () => {
+          response.resolve(new Response('1\n2\ncontext line 3\n4\n5\n6\n7\n8\n9\n'))
+        })
+
+        expect(whole.getAttribute('aria-pressed')).toBe('false')
+        expect(cards(container)).toEqual(['hunk-1'])
+        expect(screen.queryByText('context line 3')).toBeNull()
+      } finally {
+        vi.unstubAllGlobals()
+      }
     })
 
     it('files shows every hunk, other layers’ too, in place — gaps stay folded', () => {

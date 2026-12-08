@@ -7,7 +7,9 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- Keep context lines folded when Whole file is closed before they finish loading.
 
 ## [0.39.0] — 2026-12-08
 

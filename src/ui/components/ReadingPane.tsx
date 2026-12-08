@@ -932,6 +932,7 @@ function useGapExpansion(file: FileChange) {
     [file],
   )
   const [state, setState] = useState<GapState>(() => freshGapState(fingerprint))
+  const pendingExpandAll = useRef<AbortController | null>(null)
   // Render-phase reset (the sanctioned "derived state" pattern): React re-renders
   // before committing, so a stale expansion never reaches the screen.
   if (state.fingerprint !== fingerprint) setState(freshGapState(fingerprint))
@@ -1000,14 +1001,21 @@ function useGapExpansion(file: FileChange) {
     if (gaps.length === 0) return
     let headLines = live.headLines
     if (headLines === null) {
+      const request = new AbortController()
+      pendingExpandAll.current = request
       try {
         const rev = file.rev ? `&rev=${encodeURIComponent(file.rev)}` : ''
-        const res = await fetch(`/api/file?path=${encodeURIComponent(file.path)}&side=head${rev}`)
+        const res = await fetch(`/api/file?path=${encodeURIComponent(file.path)}&side=head${rev}`, {
+          signal: request.signal,
+        })
         if (!res.ok) throw new Error(`/api/file → ${res.status}`)
         const text = await res.text()
+        if (request.signal.aborted) return
         headLines = text.endsWith('\n') ? text.slice(0, -1).split('\n') : text.split('\n')
       } catch {
         return
+      } finally {
+        if (pendingExpandAll.current === request) pendingExpandAll.current = null
       }
     }
     const got = headLines
@@ -1018,10 +1026,12 @@ function useGapExpansion(file: FileChange) {
       return { ...prev, headLines: got, exp, failed: new Set() }
     })
   }
-  const collapseAll = () =>
+  const collapseAll = () => {
+    pendingExpandAll.current?.abort()
     setState((prev) =>
       prev.fingerprint !== fingerprint ? prev : { ...prev, exp: new Map(), failed: new Set() },
     )
+  }
 
   // Memoized against the state object: without this, every render would rebuild the
   // expanded-line arrays, and HunkCard's tokenizer effect would retrigger forever.
