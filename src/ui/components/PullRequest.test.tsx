@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fixturePr } from '../../forge/fixture.js'
-import type { ReviewThread } from '../../shared/review.js'
+import { NO_DESCRIPTION, type ReviewThread } from '../../shared/review.js'
 import type { Changeset, PrInfo } from '../../shared/types.js'
 import { PrContext } from '../prMode.js'
 import { bySide, threadItems, threadTurn } from '../threads.js'
@@ -836,6 +836,128 @@ describe('the pane on a pull request', () => {
     expect(screen.queryByText('CI passed')).toBeNull()
   })
 
+  const brief = thread({
+    id: 'brief',
+    anchor: { kind: 'changeset' },
+    brief: true,
+    messages: [
+      { id: 'brief-m', author: 'agent', text: 'Adds weekly emails. Nothing else changes.', at },
+    ],
+  })
+  const withThreads = (changeset: ReviewThread[], over: Record<string, unknown> = {}) => ({
+    ...comments(over),
+    partition: { ...comments().partition, changeset },
+  })
+  const descRow = () => screen.queryByRole('button', { name: /Author’s description/ })
+  const card = () => document.querySelector('.ov-head')!
+
+  it('is headed by the Overview card: the title, and nothing else until there is a brief', () => {
+    render(onPr(<ReadingPane files={[]} overview comments={comments()} />))
+    expect(within(card() as HTMLElement).getByRole('heading').textContent).toBe(pr.title)
+    expect(card().querySelector('.ov-brief')).toBeNull()
+    expect(card().querySelector('.ov-wait')).toBeNull()
+    // With no brief to read in its place, the description is open under the card.
+    expect(descRow()!.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('What this PR does')).toBeTruthy()
+  })
+
+  it('shows the brief in the card, folds the description, and keeps both out of the strip', () => {
+    render(
+      onPr(<ReadingPane files={[]} overview comments={withThreads([description, brief, mine])} />),
+    )
+    expect(card().querySelector('.ov-brief')!.textContent).toMatch(/Adds weekly emails/)
+    expect(descRow()!.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('What this PR does')).toBeNull()
+    // The strip counts what is left: the one conversation the reviewer is in.
+    const strip = screen.getByRole('button', { name: /On the pull request/ })
+    expect(strip.textContent).toMatch(/1$/)
+    expect(document.querySelectorAll('.thread')).toHaveLength(1)
+    // The description is a click away, and the click outlasts the brief.
+    fireEvent.click(descRow()!)
+    expect(screen.getByText('What this PR does')).toBeTruthy()
+  })
+
+  it('says the agent is reading while the brief is on its way, and stops once it lands', () => {
+    const { rerender } = render(
+      onPr(
+        <ReadingPane
+          files={[]}
+          overview
+          comments={withThreads([description])}
+          prOverview={{ pending: true }}
+        />,
+      ),
+    )
+    expect(card().querySelector('.ov-wait')!.textContent).toMatch(/Your agent is reading/)
+    rerender(
+      onPr(
+        <ReadingPane
+          files={[]}
+          overview
+          comments={withThreads([description, brief])}
+          prOverview={{ pending: true }}
+        />,
+      ),
+    )
+    expect(card().querySelector('.ov-wait')).toBeNull()
+    expect(card().querySelector('.ov-brief')).toBeTruthy()
+  })
+
+  it('a description nobody wrote has no row, and an empty strip is not drawn', () => {
+    const none = said('description', 'author-a', NO_DESCRIPTION, {
+      github: { threadId: 'description', kind: 'description', resolved: false, outdated: false },
+    })
+    render(onPr(<ReadingPane files={[]} overview comments={withThreads([none, brief])} />))
+    expect(descRow()).toBeNull()
+    expect(screen.queryByText(/No description/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /On the pull request/ })).toBeNull()
+    expect(card().querySelector('.ov-brief')).toBeTruthy()
+  })
+
+  it('offers the way in once there are layers, and the comment box from its corner', () => {
+    const onRead = vi.fn()
+    const onFiles = vi.fn()
+    const onOpenChangesetComposer = vi.fn()
+    render(
+      onPr(
+        <ReadingPane
+          files={[]}
+          overview
+          comments={withThreads([description, brief], { onOpenChangesetComposer })}
+          prOverview={{ start: { label: 'Read key changes', onRead, onFiles, files: 6 } }}
+        />,
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Read key changes/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'All 6 files' }))
+    expect(onRead).toHaveBeenCalledTimes(1)
+    expect(onFiles).toHaveBeenCalledTimes(1)
+    fireEvent.click(
+      within(card() as HTMLElement).getByRole('button', { name: /Comment on the pull request/ }),
+    )
+    expect(onOpenChangesetComposer).toHaveBeenCalledTimes(1)
+  })
+
+  it('stands under the layering bar while the layers are written, not behind it', () => {
+    render(
+      onPr(
+        <ReadingPane
+          files={[]}
+          overview
+          cover={<div data-testid="bar">Building the layers</div>}
+          comments={withThreads([description, brief])}
+        />,
+      ),
+    )
+    expect(screen.getByTestId('bar')).toBeTruthy()
+    expect(card().querySelector('.ov-brief')).toBeTruthy()
+  })
+
+  it('heads the file list too, when the review has no layers', () => {
+    render(onPr(<ReadingPane files={[]} comments={withThreads([description, brief])} />))
+    expect(card().querySelector('.ov-brief')).toBeTruthy()
+  })
+
   it('a reveal aimed at a folded thread unfolds it', () => {
     const { rerender } = render(onPr(<ReadingPane files={[]} overview comments={comments()} />))
     expect(screen.queryByText('Found 2 issues')).toBeNull()
@@ -851,9 +973,16 @@ describe('the pane on a pull request', () => {
     expect(screen.getByText('Found 2 issues')).toBeTruthy()
   })
 
-  it('off a pull request nothing folds', () => {
+  it('off a pull request nothing folds, and there is no card', () => {
     render(<ReadingPane files={[]} overview comments={comments()} />)
     expect(screen.getByText('CI passed')).toBeTruthy()
     expect(screen.queryByText(/more from others/)).toBeNull()
+    expect(document.querySelector('.ov-head')).toBeNull()
+  })
+
+  it('a cover with no Overview under it still takes the whole pane', () => {
+    render(<ReadingPane files={[]} cover={<div data-testid="cover" />} comments={comments()} />)
+    expect(screen.getByTestId('cover')).toBeTruthy()
+    expect(screen.queryByText('CI passed')).toBeNull()
   })
 })

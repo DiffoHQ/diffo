@@ -16,6 +16,7 @@ import {
   TAB_TITLE,
 } from './server/prompt.js'
 import { parseBox, SIZE_HELP } from './shared/artifacts.js'
+import { BRIEF_MAX_WORDS } from './shared/brief.js'
 import { parseSuggestReason } from './shared/layers.js'
 import { PRESET_NAME_MAX } from './shared/presets.js'
 import { parseQuestions, QUESTIONS_MAX } from './shared/questions.js'
@@ -692,6 +693,7 @@ Examples:
 
 Usage: diffo comment [<file>] [--line <n>] --message "<text>" [--question '<json>']… [--suggest-reply "<one line>"] [--pr-comment "<text>"]
        … | diffo comment [<file>] [--line <n>]  (long comments: pipe on stdin)
+       diffo comment --brief --message "<text>" (a pull request's brief)
        diffo comment … --as <name>              (as a reviewer agent: help reviewer)
 
 Anchors to a line (--line), a file, or, with no file, the whole changeset.
@@ -711,6 +713,11 @@ reply they take hands the thread to you like any other.
 reviewer would leave the author about this: same rules as on \`reply\`. For a
 finding you can show (a case you ran, a call site the change misses), not
 for a hunch.
+--brief, on a pull request only, posts the brief: the two or three sentences
+that head the reviewer's Overview, ${BRIEF_MAX_WORDS} words of prose at most, saying
+what the pull request is for and what is different once it merges. No file,
+no --line, and none of the flags above. A brief over the limit is refused.
+There is one per review: posting it again replaces the text.
 Messages render GitHub-flavored markdown; a \`\`\`artifact fence renders an
 HTML page you write (\`diffo help artifact\`), a \`\`\`mermaid fence a diagram,
 a \`\`\`changeset-map fence Diffo's live map of the change (\`diffo help guide\`).
@@ -1102,6 +1109,8 @@ export type CliCommand =
       prComment: string | null
       questions?: unknown[]
       as?: string
+      /** `--brief`: the comment is the pull request's brief. */
+      brief?: true
     }
   /** A reviewer agent takes its seat: in a role, given a name of its own,
    * or back under the name it had. */
@@ -1785,6 +1794,7 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
         ask: { type: 'boolean' },
         'suggest-reply': { type: 'string' },
         'pr-comment': { type: 'string' },
+        brief: { type: 'boolean' },
         question: { type: 'string', multiple: true },
         as: { type: 'string' },
         role: { type: 'string' },
@@ -1889,6 +1899,9 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
 
   if (values.more && verb !== 'reply') {
     return { kind: 'error', message: `'${verb}' takes no --more` }
+  }
+  if (values.brief && verb !== 'comment') {
+    return { kind: 'error', message: `'${verb}' takes no --brief` }
   }
   if (values.ask && verb !== 'reply') {
     return { kind: 'error', message: `'${verb}' takes no --ask` }
@@ -2037,6 +2050,23 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
   if (line !== null && file === null) {
     return { kind: 'error', message: 'a --line needs a file to anchor to' }
   }
+  // The brief is the pull request's, whole: it anchors nowhere narrower and
+  // nothing rides it. Refused here so the agent hears it before the server does.
+  if (values.brief) {
+    const clash =
+      as !== undefined
+        ? '--as: the brief is the copilot agent’s'
+        : file !== null
+          ? 'a file: the brief is about the whole pull request'
+          : questions.length > 0
+            ? '--question'
+            : suggestReply !== undefined
+              ? '--suggest-reply'
+              : prComment !== undefined
+                ? '--pr-comment'
+                : null
+    if (clash) return { kind: 'error', message: `--brief takes no ${clash}` }
+  }
   return {
     kind: 'comment',
     file,
@@ -2046,5 +2076,6 @@ function parseVerb(verb: string, rest: string[]): CliCommand {
     prComment: prComment?.trim() ?? null,
     ...(questions.length > 0 ? { questions } : {}),
     ...(as !== undefined ? { as } : {}),
+    ...(values.brief ? { brief: true as const } : {}),
   }
 }

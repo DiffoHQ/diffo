@@ -481,13 +481,50 @@ export function LayerRail({
       </button>
     )
   }
-  // What the Overview opens, in a few words: the tip of its button.
+  // What the Overview holds, in a few words: its row's count line. On a pull
+  // request the agent's guide is its brief.
   const overviewSub =
     description && guide
-      ? 'the description, and the agent’s guide'
+      ? 'the agent’s brief and the description'
       : description
         ? 'the pull request description'
         : 'the agent’s guide'
+  // Row 0: where the reading starts, so it heads the list and reads as a step
+  // of it — numbered, lit while the pane is on it, a click away from any layer.
+  // It has nothing to mark, so the book stands where a layer's checkbox does.
+  const overviewRow = (guide || description) && onOpenGuide && (
+    // biome-ignore lint/a11y/noStaticElementInteractions: the pick button inside is the keyboard path; the row widens the mouse target
+    // biome-ignore lint/a11y/useKeyWithClickEvents: same
+    <div
+      className="row row-layer row-layer-overview"
+      aria-current={overviewActive ? 'true' : undefined}
+      onClick={onOpenGuide}
+    >
+      <span className="row-box" aria-hidden="true">
+        <Icon name="book" size="sm" />
+      </span>
+      <button
+        type="button"
+        className="row-pick"
+        title={`Overview: ${overviewSub}`}
+        onClick={(e) => {
+          e.stopPropagation()
+          onOpenGuide()
+        }}
+      >
+        <span className="row-name">
+          <span className="row-num" aria-hidden="true">
+            0
+          </span>
+          <span className="row-base">Overview</span>
+        </span>
+        <span className="ch-sub">
+          <span>{overviewSub}</span>
+        </span>
+      </button>
+      <span className="row-right" />
+    </div>
+  )
   // Removing the outline asks first, in a dialog.
   const [removing, setRemoving] = useState(false)
   // Layering again is heavy, so every way in opens the sheet on a draft: the
@@ -633,20 +670,6 @@ export function LayerRail({
           ) : (
             <span className="lr-title lr-title-plain">Layers</span>
           )}
-          {/* The Overview is not a layer, so it is not a row of the list: a
-              book in the head opens it, and stays lit while it is up. */}
-          {(guide || description) && onOpenGuide && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-icon btn-sm lr-more lr-ov"
-              aria-label="Overview"
-              aria-current={overviewActive ? 'true' : undefined}
-              title={`Overview: ${overviewSub}`}
-              onClick={onOpenGuide}
-            >
-              <Icon name="book" size="sm" />
-            </button>
-          )}
           {(onAsk || onRemove || onOpenPresets) && (
             <Menu
               label="More for these layers"
@@ -786,6 +809,7 @@ export function LayerRail({
             </span>
           </div>
         )}
+        {overviewRow}
         {sectioned &&
           sectionRow(
             'read',

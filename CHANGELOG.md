@@ -7,6 +7,34 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+### Added
+
+- **A pull request opens on its Overview, with a brief from your agent.**
+  Reviewing someone else's pull request used to start in the details: the
+  layers, or the file list, with the author's raw description as the only
+  context. The Overview is now a card that heads every pull request: its
+  title and, under it, your agent's **brief**, two or three sentences on what
+  the pull request is for and what is different once it merges ("No behaviour
+  should change" when nothing should). The agent posts it first, before the
+  layers, and it shows while the layers are written, where the pane used to
+  be a skeleton. A picture rides under it only when one explains what the
+  sentences cannot. The author's description folds under the card once the
+  brief is there, and stays open when there is none. With layers the card
+  ends in **Read key changes**; with none it heads the file list. The brief
+  is `diffo comment --brief`: sixty words of prose at most, refused past
+  that, one per review, replaced when the agent posts it again. The Overview
+  is row **0** of the Layers list again, in place of the book in the list's
+  head, which was easy to miss. See
+  [Reviewing a pull request](https://diffohq.github.io/diffo/guide/pr-review#what-happens-when-you-open-one).
+
+### Changed
+
+- **On a pull request the agent no longer skips its guide.** With layers
+  asked for at open, the default, the agent was told to post no guide at
+  all, and otherwise to skip it when the description already oriented. On a
+  pull request it now always posts the brief. A review of your own change is
+  unchanged: layers at open still stand in for the guide there.
+
 ### Fixed
 
 - Keep context lines folded when Whole file is closed before they finish loading.

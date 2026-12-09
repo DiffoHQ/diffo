@@ -115,8 +115,9 @@ can clone.
 
 1. **Open it.** In any session, `/diffo <PR link>`. The PR is fetched into a worktree
    Diffo owns, so nothing in your checkout moves, and the review opens with the PR's
-   title, author and checks in the header. The book at the head of the Layers list opens the
-   **Overview**: the description, and the GitHub conversation you are part of.
+   title, author and checks in the header. It opens on the **Overview**, row 0 of the Layers
+   list: your agent's brief on what the PR is for, then the description and the GitHub
+   conversation you are part of.
 2. **Read it in layers.** The agent suggests layers when the change has an order
    worth explaining. Click the chip and read one layer at a time, as before.
 3. **Ask the agent.** Every composer has two tabs. **Ask agent** is private: the agent

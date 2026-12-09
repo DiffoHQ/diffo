@@ -1,5 +1,11 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { type Anchor, isPublic, type LineRange, type ReviewThread } from '../../shared/review.js'
+import {
+  type Anchor,
+  isPublic,
+  type LineRange,
+  NO_DESCRIPTION,
+  type ReviewThread,
+} from '../../shared/review.js'
 import type { DiffLine, FileChange, Hunk } from '../../shared/types.js'
 import { layerOwner } from '../artifacts.js'
 import { copyText } from '../clipboard.js'
@@ -32,6 +38,7 @@ import { MarkBox } from './MarkBox.js'
 import { Markdown } from './Markdown.js'
 import { canPreviewMarkdown, MarkdownPreview } from './MarkdownPreview.js'
 import { Menu, MenuItem } from './Menu.js'
+import { Overview, type OverviewStart } from './Overview.js'
 import { PaneBar, type PaneLayer } from './PaneBar.js'
 import { ReviewDone } from './ReviewDone.js'
 import { type LandedNotice, ReviewLanded } from './ReviewLanded.js'
@@ -1367,6 +1374,7 @@ export function ReadingPane({
   overview = false,
   outline,
   cover,
+  prOverview,
   ...handlers
 }: {
   files: FileChange[]
@@ -1386,8 +1394,14 @@ export function ReadingPane({
    * where the Overview is the home screen and has no rail beside it. */
   outline?: ReactNode
   /** In place of the files, while there is nothing to read in the order the
-   * reviewer chose yet: the layers are being written (LayeringOverview). */
+   * reviewer chose yet: the layers are being written (LayeringOverview). On
+   * the Overview it stands above the pane instead of replacing it: a pull
+   * request's Overview is what the reviewer reads while the layers are written. */
   cover?: ReactNode
+  /** A pull request's Overview card (Overview.tsx), beyond what the pane knows
+   * itself: whether the agent is still writing its brief, and where the
+   * card's buttons go once there are layers. */
+  prOverview?: { pending?: boolean; start?: OverviewStart }
 } & ReviewHandlers) {
   const [fileComposerFor, setFileComposerFor] = useState<string | null>(null)
   const [doneDismissed, setDoneDismissed] = useState(false)
@@ -1542,13 +1556,21 @@ export function ReadingPane({
   // conversation — bots, mostly — waits behind one line, the rail's rule.
   const login = pr?.viewer.login ?? null
   const changesetThreads = comments?.partition.changeset
+  // A pull request's Overview card takes two threads out of the strip: the
+  // agent's brief, which the card shows, and the author's description, which
+  // folds under the card in a row of its own.
+  const brief = pr ? changesetThreads?.find((t) => t.brief) : undefined
+  const description = pr
+    ? changesetThreads?.find((t) => t.github?.kind === 'description')
+    : undefined
   const { lead, others } = useMemo(() => {
     const all = changesetThreads ?? []
     if (!pr) return { lead: all, others: [] as ReviewThread[] }
-    const mine = (t: ReviewThread) =>
-      t.github?.kind === 'description' || !isPublic(t) || involves(t, login)
-    return { lead: all.filter(mine), others: all.filter((t) => !mine(t)) }
+    const rest = all.filter((t) => !t.brief && t.github?.kind !== 'description')
+    const mine = (t: ReviewThread) => !isPublic(t) || involves(t, login)
+    return { lead: rest.filter(mine), others: rest.filter((t) => !mine(t)) }
   }, [changesetThreads, pr, login])
+  const stripCount = pr ? lead.length + others.length : noteCount
   const [othersOpen, setOthersOpen] = useState(false)
   const revealId = comments?.revealThreadId ?? null
   useEffect(() => {
@@ -1556,9 +1578,69 @@ export function ReadingPane({
       setOthersOpen(true)
     }
   }, [revealTick, revealId, others])
+  // The description is open until the brief is there to read in its place,
+  // and the reviewer's own click outlasts both. A description nobody wrote
+  // has no row; a jump to its thread opens it.
+  const hasDescription =
+    description !== undefined && description.messages[0]?.text !== NO_DESCRIPTION
+  const [descChoice, setDescChoice] = useState<boolean | null>(null)
+  const descOpen = descChoice ?? brief === undefined
+  const descriptionId = description?.id ?? null
+  useEffect(() => {
+    if (revealTick > 0 && revealId !== null && revealId === descriptionId) setDescChoice(true)
+  }, [revealTick, revealId, descriptionId])
+  const prCard = pr && comments && stripShown && (
+    <>
+      <Overview
+        title={pr.title}
+        brief={brief}
+        pending={prOverview?.pending === true && brief === undefined}
+        links={comments.links}
+        onComment={
+          comments.onOpenChangesetComposer && !comments.changesetComposerOpen
+            ? () => {
+                setNotesOpen(true)
+                comments.onOpenChangesetComposer?.()
+              }
+            : undefined
+        }
+        start={prOverview?.start}
+      />
+      {hasDescription && description && (
+        <section className="changeset-strip ov-desc">
+          <button
+            type="button"
+            className="strip-head"
+            onClick={() => setDescChoice(!descOpen)}
+            aria-expanded={descOpen}
+          >
+            <span className={`file-chevron chevron${descOpen ? '' : ' chevron-shut'}`}>
+              <Icon name="chev" />
+            </span>
+            Author’s description
+          </button>
+          {descOpen && (
+            <div className="strip-body">
+              <ThreadList
+                threads={[description]}
+                actions={comments.actions}
+                showContext
+                agentConnected={comments.agentConnected}
+                workingOn={comments.workingOn}
+                queuedOn={comments.queuedOn}
+                links={comments.links}
+              />
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  )
   const changesetSection = comments &&
     stripShown &&
-    (noteCount > 0 || comments.changesetComposerOpen || overview) && (
+    (pr
+      ? stripCount > 0 || comments.changesetComposerOpen
+      : noteCount > 0 || comments.changesetComposerOpen || overview) && (
       <section className="changeset-strip">
         <button
           type="button"
@@ -1570,7 +1652,7 @@ export function ReadingPane({
             <Icon name="chev" />
           </span>
           {pr ? 'On the pull request' : 'On the changeset'}
-          <span className="strip-n">{noteCount}</span>
+          <span className="strip-n">{stripCount}</span>
         </button>
         {notesExpanded && (
           <div className="strip-body">
@@ -1907,9 +1989,13 @@ export function ReadingPane({
         {/* Above even the changeset notes: the stale guide sits in there, and this
             banner is the reason it reads stale. */}
         {landed && !emptyChangeset && <ReviewLanded {...landed} shape="docked" />}
-        {cover ?? (
+        {cover && !overview ? (
+          cover
+        ) : (
           <>
+            {cover}
             {overview && outline}
+            {prCard}
             {changesetSection}
             {pastSection}
             {body}

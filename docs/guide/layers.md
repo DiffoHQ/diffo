@@ -79,9 +79,10 @@ or **folder order**, the way the Files tab lists them. `J` / `K` and `n`
 follow the pick; the rail shows the layer's files as a folder tree either way.
 One pick covers every layer, and it is remembered across reviews.
 
-The book in the head of the list opens the **Overview**: the agent's guide
-to the change, and on a pull request its description. `[` from the first
-layer goes there too. See
+The first row of the list, **0 Overview**, opens the agent's guide to the
+change. On a pull request it is a card with the agent's brief, what
+the pull request is for in two or three sentences, over the author's
+description. `[` from the first layer goes there too. See
 [Reviewing a pull request](/guide/pr-review).
 
 ## A file in two steps

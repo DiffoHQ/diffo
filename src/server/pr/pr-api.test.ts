@@ -7,6 +7,7 @@ import { FixtureForge, fixturePr } from '../../forge/fixture.js'
 import { threadsFromGithub } from '../../forge/github/map.js'
 import type { ImportedThread, PrRef } from '../../forge/types.js'
 import { renderShareComment } from '../../share/pack.js'
+import { BRIEF_MAX_WORDS } from '../../shared/brief.js'
 import type { ReviewThread } from '../../shared/review.js'
 import { DiffoDb } from '../db.js'
 import { DeliveryQueue } from '../delivery.js'
@@ -180,6 +181,56 @@ describe('a pull request in the review API', () => {
     expect(thread.audience).toBeUndefined()
     await post(app, `/api/review/threads/${thread.id}/send`)
     expect(queue.queuedThreadIds()).toEqual([thread.id])
+  })
+
+  it('the brief is one marked comment on the pull request, and posting it again replaces it', async () => {
+    const { app, review } = setup()
+    const brief = (text: string, extra: Record<string, unknown> = {}) =>
+      post(app, '/api/review/threads', { author: 'agent', brief: true, text, ...extra })
+    const briefs = () => review.get().threads.filter((t) => t.brief)
+
+    const first = await brief('Adds weekly streak emails. Nothing existing changes.')
+    expect(first.status).toBe(200)
+    const posted = (await first.json()) as ReviewThread & { briefed: string; words: number }
+    expect(posted).toMatchObject({ brief: true, anchor: { kind: 'changeset' }, briefed: 'posted' })
+    expect(posted.words).toBe(7)
+    expect(review.brief()?.id).toBe(posted.id)
+
+    // A later comment on the whole pull request is not a brief.
+    await post(app, '/api/review/threads', { author: 'agent', text: 'one thing about all of it' })
+    expect(briefs()).toHaveLength(1)
+
+    const again = await brief('Adds a weekly streak email, off until a user opts in.')
+    const replaced = (await again.json()) as ReviewThread & { briefed: string }
+    expect(replaced).toMatchObject({ id: posted.id, briefed: 'replaced' })
+    expect(briefs()).toHaveLength(1)
+    expect(briefs()[0]!.messages).toHaveLength(1)
+    expect(briefs()[0]!.messages[0]!.text).toMatch(/off until a user opts in/)
+    expect(briefs()[0]!.messages[0]!.id).not.toBe(posted.messages[0]!.id)
+  })
+
+  it('a brief over the cap, off the whole pull request, or carrying anything else is refused', async () => {
+    const { app, review } = setup()
+    const brief = (text: string, extra: Record<string, unknown> = {}) =>
+      post(app, '/api/review/threads', { author: 'agent', brief: true, text, ...extra })
+    const error = async (res: Response) => ((await res.json()) as { error: string }).error
+    const long = Array.from({ length: BRIEF_MAX_WORDS + 5 }, (_, i) => `w${i}`).join(' ')
+
+    const over = await brief(long)
+    expect(over.status).toBe(400)
+    expect(await error(over)).toMatch(new RegExp(`has ${BRIEF_MAX_WORDS + 5}`))
+    // A picture's markup is not prose: the cap leaves it out.
+    const pictured = await brief(
+      `Adds weekly emails.\n\n\`\`\`artifact title="Flow" size=s\n<p>${long}</p>\n\`\`\`\n`,
+    )
+    expect(pictured.status).toBe(200)
+    expect(await error(await brief('```artifact title="Flow" size=s\n<p>x</p>\n```'))).toMatch(
+      /needs a sentence/,
+    )
+    expect(await error(await brief('fine', { file: 'app.ts' }))).toMatch(/whole pull request/)
+    expect(await error(await brief('fine', { prComment: 'tell them' }))).toMatch(/only its text/)
+    expect(await error(await brief('fine', { suggestedReply: 'yes' }))).toMatch(/only its text/)
+    expect(review.get().threads.filter((t) => t.brief)).toHaveLength(1)
   })
 
   it("the agent's suggested PR comment becomes the reviewer's draft only by their hand, and the decision is stamped", async () => {

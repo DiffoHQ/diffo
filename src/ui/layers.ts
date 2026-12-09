@@ -266,7 +266,12 @@ export function layerKey(layer: ResolvedLayer): string {
  * rule the CLI applies (`findGuideThread`), the newest agent thread on the whole
  * changeset. */
 export function findGuide(threads: readonly ReviewThread[]): ReviewThread | undefined {
-  return threads.filter((t) => t.anchor.kind === 'changeset' && startedByAgent(t)).at(-1)
+  // A pull request's brief is marked, and it is the guide whatever the agent
+  // says about the whole pull request after it.
+  return (
+    threads.find((t) => t.brief) ??
+    threads.filter((t) => t.anchor.kind === 'changeset' && startedByAgent(t)).at(-1)
+  )
 }
 
 /** The pull request's description, imported as a thread: the author's own map

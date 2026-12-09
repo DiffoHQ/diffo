@@ -138,6 +138,8 @@ export class ReviewStore {
       by?: string
       /** What the agent asks the reviewer to decide (see `ReviewMessage.questions`). */
       questions?: Question[]
+      /** The agent's brief on a pull request (see `ReviewThread.brief`). */
+      brief?: true
     } = {},
   ): ReviewThread {
     const now = new Date().toISOString()
@@ -148,6 +150,7 @@ export class ReviewStore {
       // A public draft has no intent: it is a review comment, not an ask of the agent.
       ...(options.audience === 'pr' ? { audience: 'pr' as const } : intent ? { intent } : {}),
       ...(options.parentId ? { parentId: options.parentId } : {}),
+      ...(author === 'agent' && options.brief ? { brief: true as const } : {}),
       ...(options.audience === 'pr' && options.origin ? { origin: options.origin } : {}),
       codeContext: capture?.codeContext ?? null,
       ...(capture?.anchored ? { anchored: capture.anchored } : {}),
@@ -175,6 +178,30 @@ export class ReviewStore {
       createdAt: now,
       updatedAt: now,
     })
+  }
+
+  /** The brief of this review, when the agent has posted one. */
+  brief(): ReviewThread | undefined {
+    return this.state.threads.find((t) => t.brief)
+  }
+
+  /**
+   * The agent posted its brief again: the new text takes the old one's place
+   * in the same thread, so the reviewer never has two. The message is a new
+   * one (its id and time move), which is what drops a picture's stale frame
+   * report along with the picture. Null when the thread is not a brief.
+   */
+  replaceBrief(threadId: string, text: string): ReviewThread | null {
+    const current = this.state.threads.find((t) => t.id === threadId)
+    const first = current?.messages[0]
+    if (!current?.brief || first?.author !== 'agent') return null
+    return this.update(threadId, (thread) => ({
+      ...thread,
+      messages: [
+        { id: randomUUID(), author: 'agent', text, at: new Date().toISOString() },
+        ...thread.messages.slice(1),
+      ],
+    }))
   }
 
   /**
@@ -1613,6 +1640,9 @@ function normalizeThread(value: unknown, now: string): ReviewThread | null {
     // Kept alongside `unanswered`: a promise the agent has not kept is still owed.
     ...(t.awaitingFollowUp === true ? { awaitingFollowUp: true as const } : {}),
     ...(t.closingNote === true ? { closingNote: true as const } : {}),
+    // The brief must outlive a restart, or a later agent comment on the whole
+    // pull request takes its place at the head of the Overview.
+    ...(t.brief === true ? { brief: true as const } : {}),
     ...(typeof t.sentAt === 'string' ? { sentAt: t.sentAt } : {}),
     // Survives a restart: the agent is owed the word that its replies were cut.
     ...(t.rewound === true ? { rewound: true as const } : {}),

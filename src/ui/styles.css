@@ -8682,6 +8682,17 @@ button.sym-def:focus-visible .sym-pv-open {
   font-weight: 600;
 }
 
+/* Row 0, the Overview: nothing to mark, so its book stands where a layer's
+   checkbox does, in the count line's ink until the row is current. */
+.row-layer-overview .row-box {
+  cursor: pointer;
+  color: var(--ink-3);
+}
+
+.row-layer-overview[aria-current="true"] .row-box {
+  color: var(--acc);
+}
+
 .row-layer.row-done .row-base {
   color: var(--ink-3);
   font-weight: 500;
@@ -16280,6 +16291,58 @@ button.agents-row-open {
 /* Where to go, kept on one line: the gear, then the path to the setting. */
 .lo-off-path {
   white-space: nowrap;
+}
+
+/* ---------- a pull request's Overview: the card that heads it ----------
+   A layer's card in a layer's classes, since the Overview is where the reading
+   starts. Only the brief differs: it is the one paragraph the reviewer reads
+   before anything else, so it reads as prose in full ink, not as a caption. */
+
+.ov-head .ov-brief {
+  max-width: 68ch;
+  font-size: var(--t-15);
+  line-height: 24px;
+  color: var(--ink);
+}
+
+/* The brief still being written: the two lines it will take, and who is at it. */
+.ov-wait {
+  display: grid;
+  gap: 9px;
+  max-width: 68ch;
+  padding: var(--s-2) 0;
+}
+
+.ov-wait-line {
+  margin-top: var(--s-0);
+  font-size: var(--t-12);
+  color: var(--attn);
+}
+
+.ov-start {
+  gap: var(--s-3);
+}
+
+/* The keycap rides the solid button: mixed from the button's own text color,
+   so it reads on ink in both themes. */
+.ov-start-kbd {
+  margin-left: var(--s-3);
+  color: inherit;
+  background: color-mix(in srgb, var(--solid-fg) 18%, transparent);
+}
+
+/* The author's description, folded under the card: a quieter band than the
+   threads strip below it, which keeps its own spacing. */
+.ov-desc {
+  margin-bottom: var(--s-3);
+}
+
+.ov-desc .strip-head {
+  padding-bottom: var(--s-2);
+}
+
+.ov-desc .strip-body {
+  margin-bottom: var(--s-4);
 }
 
 /* ---------- the changeset map ----------

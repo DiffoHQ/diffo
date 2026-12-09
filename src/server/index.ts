@@ -15,6 +15,7 @@ import {
   parseArtifactReport,
   REPORT_ISSUES_MAX,
 } from '../shared/artifacts.js'
+import { briefProblem, briefWords } from '../shared/brief.js'
 import { COVERAGE_LIST_MAX, coverageGate } from '../shared/coverage.js'
 import {
   describeUncovered,
@@ -908,6 +909,50 @@ export function createApp(
         return c.json({ error: QUESTIONS_ALONE }, 400)
       }
       const capture = store ? captureAnchor(store.get(), anchor) : null
+      // The brief: the one comment that heads a pull request's Overview. It is
+      // about the whole pull request and nothing rides it, so everything that
+      // would make it a second kind of comment is refused rather than dropped.
+      if (body?.brief === true) {
+        if (!ctx.pr) {
+          return c.json(
+            {
+              error:
+                'a brief is a pull request’s; on a change of your own, post a guide: a comment with no --brief',
+            },
+            400,
+          )
+        }
+        if (file !== null || line !== null) {
+          return c.json(
+            { error: 'a brief is about the whole pull request: no file, no --line' },
+            400,
+          )
+        }
+        if (asks.items.length > 0 || suggestedReply || prComment) {
+          return c.json(
+            {
+              error:
+                'a brief carries only its text: no --question, --suggest-reply or --pr-comment',
+            },
+            400,
+          )
+        }
+        const problem = briefProblem(text)
+        if (problem) return c.json({ error: problem }, 400)
+        if (findArtifacts(text).length > 1) {
+          return c.json({ error: 'a brief holds one picture at most' }, 400)
+        }
+        const standing = review.brief()
+        const replaced = standing ? review.replaceBrief(standing.id, text) : null
+        const thread =
+          replaced ??
+          review.createThread(anchor, text, capture, undefined, 'agent', { brief: true })
+        return c.json({
+          ...thread,
+          briefed: replaced ? 'replaced' : 'posted',
+          words: briefWords(text),
+        })
+      }
       return c.json(
         review.createThread(anchor, text, capture, undefined, 'agent', {
           suggestedReply,

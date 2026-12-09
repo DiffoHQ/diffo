@@ -73,6 +73,19 @@ describe('collectNotices', () => {
     })
   })
 
+  it('a pull request’s brief is its own kind: the Overview shows it, so its card fades', () => {
+    const t = thread({
+      state: 'open',
+      anchor: { kind: 'changeset' },
+      brief: true,
+      messages: [msg('agent', 'Adds weekly emails. Nothing else changes.')],
+    })
+    expect(collectNotices([t], new Set())[0]).toMatchObject({
+      kind: 'brief',
+      preview: 'Adds weekly emails. Nothing else changes.',
+    })
+  })
+
   it('a changeset thread the reviewer wrote into is an answer, not a guide', () => {
     const t = thread({
       anchor: { kind: 'changeset' },

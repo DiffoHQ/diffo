@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fixturePr } from '../forge/fixture.js'
+import { BRIEF_MAX_WORDS } from '../shared/brief.js'
 import { BUILT_IN_PRESETS } from '../shared/presets.js'
 import { type Anchor, describeAnchor, type ReviewThread } from '../shared/review.js'
 import { BUILT_IN_ROLES } from '../shared/roles.js'
@@ -10,6 +11,8 @@ import {
   ACK_NEXT_STEP,
   AUTHOR_DOCTRINE,
   ackStep,
+  BRIEF,
+  briefAsk,
   buildClearedPrompt,
   buildCoalescedPrompt,
   buildConnectAsk,
@@ -30,8 +33,10 @@ import {
   GUIDE_CLASSDEFS,
   guideInherit,
   guideNudge,
+  HELP_AGENT_PR,
   hunkListLines,
   LAYERS,
+  layersAtOpenNote,
   layersIncompleteStep,
   layersNudge,
   layersSharedError,
@@ -1029,6 +1034,89 @@ describe('buildConnectAsk (what the reviewer pastes to bring an agent in)', () =
 
   it('teaches no loop — that is what the skill is for', () => {
     expect(buildConnectAsk(false, '/r', '/h')).not.toContain('poll')
+  })
+})
+
+describe('the brief: a pull request’s guide', () => {
+  const pr = changeset({ pr: fixturePr() })
+
+  it('is always asked for on a pull request, never left to judgment', () => {
+    expect(PR_DOCTRINE.brief).toBe(briefAsk())
+    expect(AUTHOR_DOCTRINE.brief).toBeUndefined()
+    expect(PR_DOCTRINE.guide.when).toBe(BRIEF.when)
+    expect(PR_DOCTRINE.guide.when).not.toMatch(/skip/)
+  })
+
+  it('asks the two questions, names the cap, and keeps the stance', () => {
+    const ask = briefAsk()
+    expect(ask).toContain(CLI_COMMANDS.brief)
+    expect(ask).toMatch(/what is this pull request for/)
+    expect(ask).toMatch(/what is different once it merges/)
+    expect(ask).toContain('No behaviour should change')
+    expect(ask).toContain(`${BRIEF_MAX_WORDS} words`)
+    expect(ask).toMatch(/is refused/)
+    expect(ask).toContain(GUIDE.stance)
+    // The picture is the exception, and the list belongs to the layers.
+    expect(ask).toMatch(/most briefs have none/)
+    expect(ask).toMatch(/Not in it: a list of files or of changes/)
+  })
+
+  it('opens a pull request with the brief, not the author’s guide', () => {
+    const nudge = guideNudge(false, PR_DOCTRINE)!
+    expect(nudge).toContain(CLI_COMMANDS.brief)
+    expect(nudge.indexOf('share the URL')).toBeLessThan(nudge.indexOf('post the brief'))
+    expect(nudge).not.toMatch(/if this changeset needs it/)
+    expect(guideNudge(true, PR_DOCTRINE)).toBeNull()
+    // The author's own nudge is untouched.
+    expect(guideNudge(false)).not.toContain('--brief')
+  })
+
+  it('goes out before the layers when the open asks for them', () => {
+    for (const mode of ['auto', 'always'] as const) {
+      const note = layersAtOpenNote(mode, PR_DOCTRINE)
+      expect(note).toContain(CLI_COMMANDS.brief)
+      expect(note.indexOf('post the brief')).toBeLessThan(note.indexOf('answer the layers ask'))
+      expect(note).not.toMatch(/Post no guide comment/)
+    }
+    expect(layersAtOpenNote('auto', PR_DOCTRINE)).toMatch(/skip it out loud/)
+    expect(layersAtOpenNote('always', PR_DOCTRINE)).not.toMatch(/skip it out loud/)
+  })
+
+  it('still waives the guide when the author’s own review is layered at open', () => {
+    expect(layersAtOpenNote('auto')).toMatch(/Post no guide comment/)
+    expect(layersAtOpenNote('auto')).not.toContain('--brief')
+  })
+
+  it('rides the layers ask the open made, since a poll that holds the turn sees only that', () => {
+    const asked = buildLayersRequestPrompt({ repo, changeset: pr }, null, {
+      kind: 'auto',
+      atOpen: 'auto',
+    })
+    expect(asked).toContain(CLI_COMMANDS.brief)
+    expect(asked).toMatch(/If you have not posted the brief yet, it comes first/)
+    expect(asked).not.toMatch(/post no guide comment/)
+    // The reviewer's own ask, later, is about the layers alone.
+    expect(buildLayersRequestPrompt({ repo, changeset: pr }, null)).not.toContain('--brief')
+    // Off a pull request the open's ask still waives the guide.
+    const own = buildLayersRequestPrompt({ repo, changeset: changeset() }, null, {
+      kind: 'auto',
+      atOpen: 'auto',
+    })
+    expect(own).toMatch(/post no guide comment/)
+    expect(own).not.toContain('--brief')
+  })
+
+  it('is owed again after the review is cleared', () => {
+    const cleared = buildClearedPrompt({ repo, changeset: pr })
+    expect(cleared).toMatch(/the fresh round has no brief/)
+    expect(cleared).toContain(CLI_COMMANDS.brief)
+    expect(buildClearedPrompt({ repo, changeset: changeset() })).not.toContain('--brief')
+  })
+
+  it('is in the pull-request section of help agent', () => {
+    expect(HELP_AGENT_PR).toContain('diffo comment --brief')
+    expect(HELP_AGENT_PR).toContain(`${BRIEF_MAX_WORDS} words at most`)
+    expect(HELP_AGENT_PR).not.toMatch(/skip the guide/)
   })
 })
 

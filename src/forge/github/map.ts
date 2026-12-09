@@ -1,5 +1,10 @@
 import { isLoadablePackComment } from '../../share/pack.js'
-import type { Anchor, ReviewMessage, ReviewThread } from '../../shared/review.js'
+import {
+  type Anchor,
+  NO_DESCRIPTION,
+  type ReviewMessage,
+  type ReviewThread,
+} from '../../shared/review.js'
 import type { FileChange, PrInfo } from '../../shared/types.js'
 import type {
   ImportedComment,
@@ -99,7 +104,7 @@ export function threadsFromGithub(
       {
         id: `${descriptionThreadId(pr)}:body`,
         author: 'github',
-        text: pr.body.trim() === '' ? '_No description._' : pr.body,
+        text: pr.body.trim() === '' ? NO_DESCRIPTION : pr.body,
         at: descriptionAt,
         github: { id: pr.nodeId, user: pr.author, url: pr.url },
       },

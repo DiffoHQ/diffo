@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url'
 import { findHunk as findHunkIn } from '../shared/anchors.js'
 import { type ArtifactReport, SIZE_HELP, stripArtifacts } from '../shared/artifacts.js'
+import { BRIEF_MAX_WORDS } from '../shared/brief.js'
 import { COVERAGE_BAR, type CoverageGate } from '../shared/coverage.js'
 import {
   formatSpan,
@@ -168,6 +169,9 @@ export function buildCliCommands(cli: string) {
     // instruction to anchor it to the whole changeset doesn't have to be given
     // alongside a usage string offering a file.
     guide: `${cli} comment --message "<what the change does>"`,
+    // A pull request's guide is its brief: the same comment, marked, so the
+    // review holds one and posting again replaces it.
+    brief: `${cli} comment --brief --message "<what the pull request is for>"`,
     // The reading plan: the flag at open, and the post itself (inline or piped).
     layersSuggest: `${cli} layers --suggest "<why, in one line>" [--preset <id>]`,
     layers: `${cli} layers --json '<post>'`,
@@ -754,6 +758,9 @@ export const ACK_NEXT_STEP = {
     'Dismissed — the thread is settled and stops coming back to you. The reviewer sees it marked dismissed with your reason, and may resolve it or write again, which hands it back to you.',
   comment:
     "It's in the review as your comment, labeled as yours — the reviewer replies to take it up, or resolves it.",
+  brief:
+    'The brief heads the Overview, where the reviewer starts. Nothing is owed for it. To change it, post it again with --brief: it replaces this one.',
+  briefReplaced: 'The brief was replaced: the Overview shows the new text, and only that.',
   replyPrComment:
     'Reply posted, with the suggested review comment under it. The reviewer adds it to their review, edits it first, or dismisses it — nothing posts on its own, and you will hear what happened when they submit.',
   replyQuestions:
@@ -834,6 +841,31 @@ export function ackStep(base: string, state: AgentState | null): string {
   return `${base}${owed} No poll is listening: run \`${CLI_COMMANDS.poll}\` now (${POLL_STANCE}).${waiting}`
 }
 
+/**
+ * The brief: what a pull request's guide is. The reviewer of someone else's
+ * pull request arrives with nothing — no session, no memory of the ask — and
+ * the layers that follow are already the details. So the copilot's first post
+ * is always this, and it is short enough to read before anything else: what
+ * the pull request is for, and what is different once it merges. No fixed
+ * shape, because no one shape fits a fix, a feature and a refactor alike; the
+ * two questions are the form. The server refuses one over the cap
+ * (shared/brief.ts), since prose doctrine alone has drifted before.
+ */
+export const BRIEF = {
+  when: 'always, and first: it is what the reviewer reads before any layer or line',
+  what: `two or three sentences, ${BRIEF_MAX_WORDS} words at most, for someone who has not opened the diff, answering two questions: what is this pull request for, and what is different once it merges — and when nothing should be, exactly that ("No behaviour should change"). The shape is yours: a fix reads before and after, a feature says what it adds and what it leaves alone, a refactor what moved and that nothing else did. Built from the description, the commits and the diff; where the description and the diff differ, say what the diff does`,
+  not: 'a list of files or of changes, or a reading order — layers and the Files tab own those',
+  picture:
+    'one ```artifact under the sentences, only when a picture shows what they cannot; most briefs have none, and its markup does not count toward the words. Read `diffo help artifact` before your first one',
+  update:
+    'post it again with --brief: the new text replaces the old, so the reviewer never has two',
+} as const
+
+/** The whole ask, as every surface that asks for a brief phrases it. */
+export function briefAsk(): string {
+  return `post the brief (${BRIEF.when}): \`${CLI_COMMANDS.brief}\`. It is ${BRIEF.what}. Not in it: ${BRIEF.not}. Picture: ${BRIEF.picture}. ${GUIDE.stance}. A brief over ${BRIEF_MAX_WORDS} words of prose is refused: cut it, never split it into a second comment.`
+}
+
 /** The pull-request section of `diffo help agent`. */
 export const HELP_AGENT_PR = `Reviewing a pull request (\`diffo <PR URL | owner/repo#N | #N>\`):
 - The user's own pull request is not opened: the CLI stops and prints two
@@ -872,8 +904,16 @@ export const HELP_AGENT_PR = `Reviewing a pull request (\`diffo <PR URL | owner/
   for how their comments read (Settings → Voice) come with every delivery.
   By default, one or two short sentences, the point first, the way a person
   types a review comment; no preamble, no "Suggest …", no report.
-- The guide and layers work as above, built from the description, the commits
-  and the diff; skip the guide when the description already orients. When the
+- The guide of a pull request is its brief, and you always post it, first:
+  \`diffo comment --brief --message "<what the pull request is for>"\`. Two or
+  three sentences, ${BRIEF_MAX_WORDS} words at most, for someone who has not opened the
+  diff: what the pull request is for, and what is different once it merges
+  ("No behaviour should change" when nothing should). No list of files or
+  changes and no reading order; one \`\`\`artifact under it only when a
+  picture shows what the sentences cannot. A brief over ${BRIEF_MAX_WORDS} words is
+  refused. To change it, post it again with --brief: it replaces the old one.
+- Layers work as above, built from the description, the commits and the diff:
+  the brief goes out before them, the draft included. When the
   open says the layers came from someone's reading guide on the pull request,
   they are the reviewer's reading order: leave them, don't post layers over
   them unless asked, and treat their summaries as that person's claims, to
@@ -1179,6 +1219,10 @@ const PR_REVIEWER_AGENT_COMPACT =
  */
 export interface Doctrine {
   guide: { when: string; what: string; stance: string; update: string }
+  /** Pull requests only: the guide is a brief, always posted and capped, and
+   * this is the whole ask for it (`briefAsk`). Absent on the author's own
+   * doctrine, whose guide is judged per changeset. */
+  brief?: string
   layers: { [K in keyof typeof LAYERS]: string }
   /** The intent contract for `fix` threads. */
   fix: string
@@ -1259,11 +1303,12 @@ function indent(text: string): string {
 
 export const PR_DOCTRINE: Doctrine = {
   guide: {
-    when: 'the pull request description leaves a cold reader without the shape of the change — skip when the description already orients',
-    what: 'one sentence on what the change does, built from the description, the commits and the diff, plus a ```artifact if a picture explains the shape better than words',
+    when: BRIEF.when,
+    what: `the brief: ${BRIEF.what}`,
     stance: GUIDE.stance,
-    update: GUIDE.update,
+    update: BRIEF.update,
   },
+  brief: briefAsk(),
   layers: LAYERS,
   fix: '- `issue` threads want a fix you cannot push: work it out in the worktree, verify it the cheapest honest way, restore the worktree (`git checkout -- .`), and reply with a ```suggestion block plus what you checked. Never commit or push to the pull request.',
   prComment: PR_COMMENT_DOCTRINE,
@@ -1313,6 +1358,13 @@ export function prFrame(pr: PrInfo): string {
  */
 export function guideNudge(hasGuide: boolean, D: Doctrine = AUTHOR_DOCTRINE): string | null {
   if (hasGuide) return null
+  if (D.brief) {
+    return (
+      'share the URL above with the user right now, as a message line, before ' +
+      `anything else. Then, with the poll running while they open it, ${D.brief} ` +
+      'It heads the Overview, where their review opens.'
+    )
+  }
   return (
     'share the URL above with the user right now, as a message line, before ' +
     'anything else. Then, with the poll running while they open it, orient them if this changeset ' +
@@ -1362,7 +1414,24 @@ export function layersNudge(
  * the layers are the map, and the first poll carries the ask with the whole
  * doctrine, so this line only says what is coming and that it comes first.
  */
-export function layersAtOpenNote(mode: 'auto' | 'always' | 'request'): string {
+export function layersAtOpenNote(
+  mode: 'auto' | 'always' | 'request',
+  D: Doctrine = AUTHOR_DOCTRINE,
+): string {
+  // On a pull request the layers are the details, not the map: the reviewer
+  // did not write the change and reads the brief first, so it is asked for
+  // here, ahead of the layers, rather than waived.
+  if (D.brief) {
+    return (
+      'the reviewer layers every review' +
+      (mode === 'auto' ? ' that reads better in order' : '') +
+      ', so your first poll hands you a layers ask, and the page opens on the Overview waiting ' +
+      `for your brief and then the layers. First ${D.brief} Then answer the layers ask before ` +
+      'anything else, draft first, as the ask says' +
+      (mode === 'auto' ? ', or skip it out loud when the change needs no layers' : '') +
+      '.'
+    )
+  }
   return (
     'the reviewer layers every review' +
     (mode === 'auto' ? ' that reads better in order' : '') +
@@ -2118,7 +2187,11 @@ export function buildLayersRequestPrompt(
   const atOpen = ask.kind === 'own' ? undefined : ask.atOpen
   return [
     atOpen
-      ? `The review in \`${ctx.repo.name}\` (branch \`${ctx.repo.branch}\`) just opened, and the reviewer's settings ask for layers ${atOpen === 'always' ? 'on every review' : 'whenever they help'}: split the changeset into layers to read in order. The reviewer is looking at the Layers tab, which reads "Layering…" until you post — do this before anything else. The layers are the map of the change, so post no guide comment.`
+      ? `The review in \`${ctx.repo.name}\` (branch \`${ctx.repo.branch}\`) just opened, and the reviewer's settings ask for layers ${atOpen === 'always' ? 'on every review' : 'whenever they help'}: split the changeset into layers to read in order. ${
+          D.brief
+            ? `The reviewer is reading the Overview while the Layers tab says "Layering…". If you have not posted the brief yet, it comes first — ${D.brief} Then the layers, before anything else.`
+            : 'The reviewer is looking at the Layers tab, which reads "Layering…" until you post — do this before anything else. The layers are the map of the change, so post no guide comment.'
+        }`
       : refresh
         ? `The reviewer asked you to refresh the layers in \`${ctx.repo.name}\` (branch \`${ctx.repo.branch}\`): the code moved since you posted the layers, and files outside them have been gathering under "Since your review". Re-post the whole list as the change stands now.`
         : `The reviewer asked for layers in \`${ctx.repo.name}\` (branch \`${ctx.repo.branch}\`): split the changeset into layers to read in order. The Layers tab reads "Layering…" until you post.`,
@@ -2397,7 +2470,9 @@ export function buildClearedPrompt(ctx: PromptContext, setNudge: string | null =
     '',
     ...prLines(ctx),
     ...(ctx.changeset ? [specLine(ctx.changeset), ''] : []),
-    `There is no feedback to act on. But the fresh round has no guide — if this changeset needs one (${D.guide.when}): post it — one comment on the whole changeset: \`${CLI_COMMANDS.guide}\` (no file, so it anchors to the changeset). It is ${D.guide.what}. Not in it: ${GUIDE.order}. How much: ${GUIDE.budget}. ${D.guide.stance}. ${artifactBrief()}`,
+    D.brief
+      ? `There is no feedback to act on. But the fresh round has no brief: ${D.brief}`
+      : `There is no feedback to act on. But the fresh round has no guide — if this changeset needs one (${D.guide.when}): post it — one comment on the whole changeset: \`${CLI_COMMANDS.guide}\` (no file, so it anchors to the changeset). It is ${D.guide.what}. Not in it: ${GUIDE.order}. How much: ${GUIDE.budget}. ${D.guide.stance}. ${artifactBrief()}`,
     '',
     ...(setNudge ? [`Also ${setNudge}`, ''] : []),
     `Then run \`${CLI_COMMANDS.poll}\` again to keep listening (${POLL_STANCE}).`,

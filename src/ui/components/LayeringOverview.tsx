@@ -11,6 +11,10 @@ import { Menu, MenuItem, MenuSep } from './Menu.js'
  * still — a skeleton, not a show. The bar on top says where the agent is and offers the files until the
  * draft lands, which replaces all of this with the real thing.
  *
+ * On a pull request the page under the bar is not a skeleton: the Overview is
+ * what the reviewer reads while the layers are written, so `bare` leaves the
+ * bar alone and the pane draws the Overview beneath it.
+ *
  *   queued     the ask waits for the agent's next poll
  *   outlining  the agent has it and is reading the change
  */
@@ -21,9 +25,12 @@ export function LayeringOverview({
   onTurnOff,
   onAskAgain,
   onStop,
+  bare = false,
 }: {
   files: readonly FileChange[]
   state: 'queued' | 'outlining'
+  /** The bar only, with no skeleton page under it. */
+  bare?: boolean
   onStartFiles: () => void
   /** Turn layering at open off for new reviews (Settings → Layer a new
    * review: When I ask), and go to the files; this review's layers still
@@ -105,64 +112,66 @@ export function LayeringOverview({
           )}
         </span>
       </div>
-      <div className="lo-page" aria-hidden="true">
-        <section className="ch-head lo-head" key={page}>
-          <div className="ch-head-top">
-            <div className="ch-head-kicker">
-              Layer {page + 1} of {pages.length}
-            </div>
-          </div>
-          <h2>
-            <span
-              className="lo-ghost lo-ghost-title"
-              style={{ width: `${TITLE_WIDTHS[page % 4]}%` }}
-            />
-          </h2>
-          <div className="ch-head-body">
-            <div className="ch-head-about lo-about">
-              <span className="lo-ghost" style={{ width: '92%' }} />
-              <span className="lo-ghost" style={{ width: '64%' }} />
-            </div>
-          </div>
-          <div className="ch-head-order">
-            <span className="lo-ghost lo-ghost-pill" />
-            <span className="lo-ghost lo-ghost-pill lo-ghost-pill-short" />
-          </div>
-        </section>
-        {shown.slice(0, count).map((file) => {
-          const cut = file.path.lastIndexOf('/')
-          const s = fileLines(file)
-          return (
-            <section key={`${page}:${file.path}`} className="file-section lo-file">
-              <div className="file-header">
-                <span className="file-chevron chevron">
-                  <Icon name="chev" />
-                </span>
-                <span className="file-path">
-                  {cut !== -1 && (
-                    <span className="file-dir">
-                      <bdi>{file.path.slice(0, cut + 1)}</bdi>
-                    </span>
-                  )}
-                  <span className="file-base">{file.path.slice(cut + 1)}</span>
-                </span>
-                <span className="grow" />
-                <span className="dstat">
-                  {s.additions > 0 && <span className="stat-add">+{s.additions}</span>}
-                  {s.deletions > 0 && <span className="stat-del">−{s.deletions}</span>}
-                </span>
+      {!bare && (
+        <div className="lo-page" aria-hidden="true">
+          <section className="ch-head lo-head" key={page}>
+            <div className="ch-head-top">
+              <div className="ch-head-kicker">
+                Layer {page + 1} of {pages.length}
               </div>
-              <div className="lo-file-body">
-                {DIFF_ROWS.map(([key, width, kind]) => (
-                  <span key={key} className={`lo-row lo-row-${kind}`}>
-                    <span className="lo-ghost" style={{ width: `${width}%` }} />
+            </div>
+            <h2>
+              <span
+                className="lo-ghost lo-ghost-title"
+                style={{ width: `${TITLE_WIDTHS[page % 4]}%` }}
+              />
+            </h2>
+            <div className="ch-head-body">
+              <div className="ch-head-about lo-about">
+                <span className="lo-ghost" style={{ width: '92%' }} />
+                <span className="lo-ghost" style={{ width: '64%' }} />
+              </div>
+            </div>
+            <div className="ch-head-order">
+              <span className="lo-ghost lo-ghost-pill" />
+              <span className="lo-ghost lo-ghost-pill lo-ghost-pill-short" />
+            </div>
+          </section>
+          {shown.slice(0, count).map((file) => {
+            const cut = file.path.lastIndexOf('/')
+            const s = fileLines(file)
+            return (
+              <section key={`${page}:${file.path}`} className="file-section lo-file">
+                <div className="file-header">
+                  <span className="file-chevron chevron">
+                    <Icon name="chev" />
                   </span>
-                ))}
-              </div>
-            </section>
-          )
-        })}
-      </div>
+                  <span className="file-path">
+                    {cut !== -1 && (
+                      <span className="file-dir">
+                        <bdi>{file.path.slice(0, cut + 1)}</bdi>
+                      </span>
+                    )}
+                    <span className="file-base">{file.path.slice(cut + 1)}</span>
+                  </span>
+                  <span className="grow" />
+                  <span className="dstat">
+                    {s.additions > 0 && <span className="stat-add">+{s.additions}</span>}
+                    {s.deletions > 0 && <span className="stat-del">−{s.deletions}</span>}
+                  </span>
+                </div>
+                <div className="lo-file-body">
+                  {DIFF_ROWS.map(([key, width, kind]) => (
+                    <span key={key} className={`lo-row lo-row-${kind}`}>
+                      <span className="lo-ghost" style={{ width: `${width}%` }} />
+                    </span>
+                  ))}
+                </div>
+              </section>
+            )
+          })}
+        </div>
+      )}
     </section>
   )
 }

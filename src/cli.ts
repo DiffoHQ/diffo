@@ -534,6 +534,10 @@ async function fetchReviewState(port: number): Promise<ReviewState | null> {
  */
 function findGuideThread(review: ReviewState): ReviewState['threads'][number] | undefined {
   if (review.landed) return undefined
+  // A pull request's guide is its brief, marked: a later comment of the
+  // agent's on the whole pull request is not one.
+  const brief = review.threads.find((t) => t.brief)
+  if (brief) return brief
   return review.threads
     .filter((t) => t.anchor.kind === 'changeset' && t.messages[0]?.author === 'agent')
     .at(-1)
@@ -1130,11 +1134,28 @@ if (command.kind === 'comment') {
     ...(command.suggestReply ? { suggestedReply: command.suggestReply } : {}),
     ...(command.prComment ? { prComment: command.prComment } : {}),
     ...(command.questions ? { questions: command.questions } : {}),
+    ...(command.brief ? { brief: true } : {}),
   })
   if (status === 400)
     fail(`comment refused: ${(body as { error?: string } | null)?.error ?? 'bad request'}`)
   if (status !== 200) fail(`comment failed (${status})`)
-  const thread = body as { id: string }
+  const thread = body as { id: string; briefed?: 'posted' | 'replaced'; words?: number }
+  if (command.brief) {
+    console.log(
+      JSON.stringify({
+        ok: true,
+        threadId: thread.id,
+        brief: thread.briefed ?? 'posted',
+        words: thread.words,
+        ...art,
+        next_step: ackStep(
+          thread.briefed === 'replaced' ? ACK_NEXT_STEP.briefReplaced : ACK_NEXT_STEP.brief,
+          await agentState(port),
+        ),
+      }),
+    )
+    process.exit(0)
+  }
   console.log(
     JSON.stringify({
       ok: true,
@@ -1640,7 +1661,7 @@ async function printAgentNextStep(port: number, pr?: PrInfo): Promise<void> {
   // the suggestion flag is asked for.
   const atOpen = review ? await askLayersAtOpen(port) : null
   if (atOpen?.layering) {
-    console.log(`then: ${layersAtOpenNote(atOpen.mode)}`)
+    console.log(`then: ${layersAtOpenNote(atOpen.mode, D)}`)
   } else if (atOpen?.mode === 'request' || atOpen === null) {
     const nudge = review ? guideNudge(findGuideThread(review) !== undefined, D) : null
     if (nudge) console.log(`then: ${nudge}`)

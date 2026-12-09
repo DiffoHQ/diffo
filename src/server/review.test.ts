@@ -58,6 +58,25 @@ describe('ReviewStore', () => {
     expect(reread.get().threads).toEqual([thread])
   })
 
+  it('a brief keeps its mark across a restart, and a re-post still replaces it', () => {
+    const root = tempRoot()
+    const store = makeStore(root)
+    const brief = store.createThread(
+      { kind: 'changeset' },
+      'Adds weekly emails.',
+      null,
+      undefined,
+      'agent',
+      {
+        brief: true,
+      },
+    )
+    const reread = makeStore(root)
+    expect(reread.brief()?.id).toBe(brief.id)
+    expect(reread.replaceBrief(brief.id, 'Adds a weekly email, off by default.')?.brief).toBe(true)
+    expect(makeStore(root).brief()?.messages[0]?.text).toBe('Adds a weekly email, off by default.')
+  })
+
   it('two repos in one DB never see each other', () => {
     const rootA = tempRoot()
     const rootB = tempRoot()

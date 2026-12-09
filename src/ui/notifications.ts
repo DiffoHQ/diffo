@@ -19,8 +19,9 @@ export interface AgentNotice {
   /** `answer` = a reply into a thread the reviewer is part of; `thread` = the
    * agent opened this thread itself and the reviewer hasn't touched it;
    * `guide` = that same untouched agent thread, on the whole changeset — the
-   * orientation comment the agent posts while the reviewer is opening the page. */
-  kind: 'answer' | 'thread' | 'guide'
+   * orientation comment the agent posts while the reviewer is opening the page;
+   * `brief` = a pull request's guide, which the Overview card shows. */
+  kind: 'answer' | 'thread' | 'guide' | 'brief'
   threadId: string
   /** Where it sits, for the card: `path:line`, a path, or null for a
    * changeset-level note. */
@@ -72,7 +73,15 @@ export function collectNotices(
     const untouched = untouchedAgentVoice(thread)
     notices.push({
       key: key(thread.id, last.id),
-      kind: !untouched ? 'answer' : thread.anchor.kind === 'changeset' ? 'guide' : 'thread',
+      // A pull request's brief lands on the Overview, in front of the reviewer:
+      // its card is an ordinary one that fades, where a guide's stays up.
+      kind: !untouched
+        ? 'answer'
+        : thread.brief
+          ? 'brief'
+          : thread.anchor.kind === 'changeset'
+            ? 'guide'
+            : 'thread',
       threadId: thread.id,
       anchor: anchorLabel(thread),
       preview: last.text.split('\n', 1)[0]!.trim(),

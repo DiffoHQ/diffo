@@ -389,6 +389,11 @@ export function parseSuggestedReply(value: unknown): string | undefined {
   return line ? line.slice(0, SUGGESTED_REPLY_MAX) : undefined
 }
 
+/** What a pull request with no description is imported as: the thread still
+ * exists, since a reply to the description has to land somewhere, but the
+ * Overview has nothing to fold under its card. */
+export const NO_DESCRIPTION = '_No description._'
+
 /** A public thread's link to GitHub, filled when it is imported or posted. */
 export interface GithubThread {
   /** The review thread's node id (inline), the review's (a body), the comment's
@@ -457,6 +462,11 @@ export interface ReviewThread {
    * piece of the review with no way back. Anchored to the changeset, created by
    * Finish, and flushed in that same batch. */
   closingNote?: true
+  /** The agent's brief on a pull request (shared/brief.ts): the guide comment,
+   * marked, so the review holds exactly one — posting it again replaces its
+   * text — and the Overview knows which comment heads it, whatever else the
+   * agent says about the whole pull request later. */
+  brief?: true
   /** ISO, stamped on the transition to `sent`. The queue's line is FIFO by this,
    * so it has to survive a restart. */
   sentAt?: string
