@@ -108,6 +108,46 @@ describe('CommitRail', () => {
     expect(onPickLayer).toHaveBeenCalledWith('bbbbbbb2', 'l2')
   })
 
+  it('asks the agent to layer one commit from its row, without picking it', () => {
+    const onLayerCommit = vi.fn()
+    const onPick = vi.fn()
+    rail({ onLayerCommit, onPick })
+    fireEvent.click(screen.getByLabelText('Layer this commit: Resolve weekdays'))
+    expect(onLayerCommit).toHaveBeenCalledWith('bbbbbbb2')
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it('shows the ask on the commit it is for, and offers it again when it stalled', () => {
+    const { container, rerender } = rail({
+      onLayerCommit: vi.fn(),
+      commitLayersRequest: { sha: 'bbbbbbb2', request: 'outlining' },
+    })
+    const rows = [...container.querySelectorAll('.row-commit')]
+    expect(rows[1]!.querySelector('.row-layering')?.textContent).toBe('Layering…')
+    expect(screen.queryByLabelText('Layer this commit: Resolve weekdays')).toBeNull()
+    expect(screen.getByLabelText('Layer this commit: Parse the date')).toBeTruthy()
+    rerender(
+      <CommitRail
+        commits={COMMITS}
+        filesBySha={FILES}
+        activeSha="aaaaaaa1"
+        onPick={vi.fn()}
+        viewed={new Set()}
+        onLayerCommit={vi.fn()}
+        commitLayersRequest={{ sha: 'bbbbbbb2', request: 'stalled' }}
+      />,
+    )
+    expect(container.querySelector('.row-layering')).toBeNull()
+    expect(
+      screen.getByLabelText('Layer this commit: Resolve weekdays').getAttribute('data-tip'),
+    ).toBe('No layers came back · ask again')
+  })
+
+  it('offers no layer action while the steps are on their way', () => {
+    rail()
+    expect(screen.queryByLabelText(/Layer this commit/)).toBeNull()
+  })
+
   it('picks a commit from its row', () => {
     const onPick = vi.fn()
     rail({ onPick })

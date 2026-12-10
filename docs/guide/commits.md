@@ -23,8 +23,10 @@ unread.
 
 ## Layers inside a commit
 
-The agent can layer a commit on its own: the steps of that commit alone, in
-the order it would explain them. Each commit with layers lists them under its
+Press **Layer this commit** on a commit's row (the sparkle at its right) to ask
+the agent for the layers of that commit alone. The ask holds only that
+commit's own diff, and the row reads *Layering…* until the layers come. Each
+commit with layers lists them under its
 row, with the same files, lines and marks as a step, and the pane reads one of
 them at a time, its files in the layer's order.
 `]` and `[` walk the layers of the commit, then go on to the next commit.

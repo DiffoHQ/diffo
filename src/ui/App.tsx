@@ -42,6 +42,7 @@ import {
 } from '../shared/types.js'
 import { needsYouBy, type ReviewerState, type Reviewers, ReviewersContext } from './actors.js'
 import {
+  type CommitLayersRequest,
   type LayersRequest,
   type Presence,
   type PresenceReason,
@@ -259,6 +260,8 @@ function useLiveUpdates(): {
   /** The layers on their way came from the open itself, not from the
    * reviewer asking (see `layersFromOpen` on the queue). */
   layersFromOpen: boolean
+  /** The reviewer's ask for one commit's layers (Commits view), if one stands. */
+  commitLayersRequest: CommitLayersRequest
   /** Which reviewer agents are connected (see ui/actors.ts). */
   reviewerStates: ReadonlyMap<string, ReviewerState>
   /** Roles a reviewer is on its way in: asked of the agent, not joined yet. */
@@ -274,6 +277,7 @@ function useLiveUpdates(): {
   const [presence, setPresence] = useState<Presence>('waiting')
   const [layersRequest, setLayersRequest] = useState<LayersRequest>(null)
   const [layersFromOpen, setLayersFromOpen] = useState(false)
+  const [commitLayersRequest, setCommitLayersRequest] = useState<CommitLayersRequest>(null)
   const [reason, setReason] = useState<PresenceReason>('no-agent')
   const [since, setSince] = useState<number | null>(null)
   const [listening, setListening] = useState(false)
@@ -332,6 +336,7 @@ function useLiveUpdates(): {
           answered?: string[]
           layers?: unknown
           layersFromOpen?: unknown
+          commitLayers?: { sha?: unknown; request?: unknown } | null
         }
         const { state } = detail
         if (state === 'waiting' || state === 'listening' || state === 'working') {
@@ -344,6 +349,16 @@ function useLiveUpdates(): {
               : null,
           )
           setLayersFromOpen(detail.layersFromOpen === true)
+          const asked = detail.commitLayers
+          setCommitLayersRequest(
+            asked &&
+              typeof asked.sha === 'string' &&
+              (asked.request === 'queued' ||
+                asked.request === 'outlining' ||
+                asked.request === 'stalled')
+              ? { sha: asked.sha, request: asked.request }
+              : null,
+          )
           if (detail.reason) setReason(detail.reason)
           setSince(typeof detail.since === 'number' ? detail.since : null)
           setListening(detail.listening === true)
@@ -383,6 +398,7 @@ function useLiveUpdates(): {
       setQueuedOn(NO_QUEUE)
       setAnsweredOn(NO_THREADS)
       setLayersRequest(null)
+      setCommitLayersRequest(null)
       setReviewerStates(NO_REVIEWER_STATES)
       setReviewersStarting(NO_ROLES)
       setReviewerActivity(NO_ACTIVITY)
@@ -401,6 +417,7 @@ function useLiveUpdates(): {
     answeredOn,
     layersRequest,
     layersFromOpen,
+    commitLayersRequest,
     reviewerStates,
     reviewersStarting,
     reviewerActivity,
@@ -482,6 +499,7 @@ function Review() {
     answeredOn,
     layersRequest,
     layersFromOpen,
+    commitLayersRequest,
     reviewerStates,
     reviewersStarting,
     reviewerActivity,
@@ -1147,6 +1165,9 @@ function Review() {
   // Outline, or refresh: the click rides the delivery queue to the agent's
   // next poll, and the presence stream carries "outlining" back. Nothing to
   // await here — the SSE event is what changes the screen.
+  const layerCommit = useCallback((sha: string) => {
+    void reviewApi.requestCommitLayers(sha).catch(() => {})
+  }, [])
   const requestLayers = useCallback((ask: LayersAskInput = {}) => {
     void reviewApi.requestLayers(ask).catch(() => {})
   }, [])
@@ -2952,6 +2973,12 @@ function Review() {
                     onMarkCommitFiles={markCommitFiles}
                     onClearCommitFiles={clearCommitFiles}
                     layersBySha={commitLayersBySha}
+                    commitLayersRequest={commitLayersRequest}
+                    onLayerCommit={
+                      layersRequest === 'queued' || layersRequest === 'outlining'
+                        ? undefined
+                        : layerCommit
+                    }
                     activeLayerKey={activeCommitLayer ? layerKey(activeCommitLayer) : null}
                     onPickLayer={goCommit}
                     onToggleLayerFileViewed={toggleCommitLayerFile}

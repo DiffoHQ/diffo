@@ -765,12 +765,10 @@ export class ReviewStore {
         ...(draft ? { draft: true as const } : {}),
       }
     }
-    const { layersSuggested: prior, layersSkipped: _skipped, ...rest } = this.state
     this.state = {
-      ...rest,
+      ...this.state,
       commitLayers: all,
-      ...(prior ? { layersSuggested: { ...prior, answered: true as const } } : {}),
-      threads: reconcileLayerThreads(rest.threads, allLayerIds(rest.layers, all)),
+      threads: reconcileLayerThreads(this.state.threads, allLayerIds(this.state.layers, all)),
     }
     this.commit()
     return all
@@ -999,7 +997,11 @@ export class ReviewStore {
    */
   reconcileCommits(listed: readonly CommitMessage[]): void {
     const shas = new Set(listed.map((c) => c.sha))
-    const byMessage = commitWithMessage(listed)
+    const byMessage = new Map<string, CommitMessage>()
+    for (const c of listed) {
+      const key = messageKey(c.subject, c.body)
+      if (!byMessage.has(key)) byMessage.set(key, c)
+    }
     let changed = false
     const threads = this.state.threads.map((thread) => {
       if (thread.anchor.kind !== 'commit') return thread
@@ -1007,8 +1009,8 @@ export class ReviewStore {
       const moved =
         shas.has(thread.anchor.sha) || !frozen
           ? undefined
-          : byMessage(frozen.subject, frozen.body ?? '')
-      const anchor = moved ? { ...thread.anchor, sha: moved } : thread.anchor
+          : byMessage.get(messageKey(frozen.subject, frozen.body ?? ''))
+      const anchor = moved ? { ...thread.anchor, sha: moved.sha } : thread.anchor
       const exists = shas.has(anchor.sha)
       // Unlike a hunk thread's, a commit thread's liveness is this flag alone
       // (`threadsInChangeset`), so it is set whatever the state: an addressed or
@@ -1589,17 +1591,20 @@ export interface CommitMessage {
   body: string
 }
 
-const messageKey = (subject: string, body: string): string => `${subject.trim()}\n\n${body.trim()}`
+const messageKey = (subject: string, body: string): string => `${subject}\n\n${body}`
+
+const trimmedMessageKey = (subject: string, body: string): string =>
+  messageKey(subject.trim(), body.trim())
 
 function commitWithMessage(
   listed: readonly CommitMessage[],
 ): (subject: string, body: string) => string | undefined {
   const bySha = new Map<string, string | null>()
   for (const c of listed) {
-    const key = messageKey(c.subject, c.body)
+    const key = trimmedMessageKey(c.subject, c.body)
     bySha.set(key, bySha.has(key) ? null : c.sha)
   }
-  return (subject, body) => bySha.get(messageKey(subject, body)) ?? undefined
+  return (subject, body) => bySha.get(trimmedMessageKey(subject, body)) ?? undefined
 }
 
 /** Dropped when malformed — the thread keeps its anchor's subject regardless. */

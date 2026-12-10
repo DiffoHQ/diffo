@@ -177,6 +177,8 @@ export type LayersAsk =
   | { kind: 'own'; note: string }
   /** Not a new split: place what is outside the layers into the ones there. */
   | { kind: 'add' }
+  /** The layers of one commit, for the Commits view; the steps stay as they are. */
+  | { kind: 'commit'; sha: string }
 
 /** An ask the open made, not the reviewer: the setting it came from. `auto`
  * lets the agent skip a change that reads fine without layers. */
@@ -479,9 +481,26 @@ export class DeliveryQueue {
 
   /** Where the reviewer's layers request stands (see `LayersRequest`). */
   layersRequest(): LayersRequest {
+    return this.standingAsk()?.kind === 'commit' ? null : this.requestState()
+  }
+
+  /** The commit a standing ask wants layered, and where that ask stands. */
+  commitLayersRequest(): { sha: string; request: Exclude<LayersRequest, null> } | null {
+    const ask = this.standingAsk()
+    const request = this.requestState()
+    return ask?.kind === 'commit' && request !== null ? { sha: ask.sha, request } : null
+  }
+
+  private requestState(): LayersRequest {
     if (this.outlining() !== null) return this.outlineStalled() ? 'stalled' : 'outlining'
     if (this.buckets.get(this.scope)?.layers) return 'queued'
     return null
+  }
+
+  private standingAsk(): LayersAsk | null {
+    const bucket = this.buckets.get(this.scope)
+    if (!bucket) return null
+    return bucket.layers ?? (bucket.outlining !== null ? bucket.asked : null)
   }
 
   /** The parked ask, while one is parked. */
@@ -918,7 +937,13 @@ export class DeliveryQueue {
   layersFromOpen(): boolean {
     const bucket = this.buckets.get(this.scope)
     const ask = bucket?.layers ?? (bucket?.outlining != null ? bucket.asked : null)
-    return ask != null && ask.kind !== 'add' && ask.kind !== 'own' && ask.atOpen !== undefined
+    return (
+      ask != null &&
+      ask.kind !== 'add' &&
+      ask.kind !== 'own' &&
+      ask.kind !== 'commit' &&
+      ask.atOpen !== undefined
+    )
   }
 
   /** The reviewer stopped the layers this agent was writing (see `stopped`). */
@@ -934,7 +959,14 @@ export class DeliveryQueue {
   adoptParkedAtOpen(): void {
     const bucket = this.buckets.get(this.scope)
     const parked = bucket?.layers
-    if (!bucket || !parked || parked.kind === 'add' || parked.kind === 'own' || !parked.atOpen) {
+    if (
+      !bucket ||
+      !parked ||
+      parked.kind === 'add' ||
+      parked.kind === 'own' ||
+      parked.kind === 'commit' ||
+      !parked.atOpen
+    ) {
       return
     }
     bucket.layers = null

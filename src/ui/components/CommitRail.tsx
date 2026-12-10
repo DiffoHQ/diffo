@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ReviewThread } from '../../shared/review.js'
 import { type CommitInfo, type FileChange, UNCOMMITTED } from '../../shared/types.js'
+import type { CommitLayersRequest } from '../api.js'
 import { fileMarks, isFileViewed } from '../fileMarks.js'
 import { layerKey, type ResolvedLayer } from '../layers.js'
 import { timeAgo } from '../markdown.js'
@@ -52,6 +53,9 @@ function CommitRow({
   onPick,
   onMarkFiles,
   onClearFiles,
+  layering,
+  layered = false,
+  onLayer,
 }: {
   commit: CommitInfo
   /** The commit's own diff; undefined while it loads. */
@@ -64,6 +68,11 @@ function CommitRow({
   onPick: () => void
   onMarkFiles?: (files: readonly FileChange[]) => void
   onClearFiles?: (files: readonly FileChange[]) => void
+  /** Where the reviewer's ask for this commit's layers stands, if one does. */
+  layering?: NonNullable<CommitLayersRequest>['request']
+  /** The commit has layers already: the action asks for them again. */
+  layered?: boolean
+  onLayer?: () => void
 }) {
   const p = files ? commitProgress(files, viewed) : null
   const allDone = p !== null && p.files > 0 && p.doneFiles === p.files
@@ -148,6 +157,32 @@ function CommitRow({
         </span>
       </button>
       <span className="row-right">
+        {layering === 'queued' || layering === 'outlining' ? (
+          <span className="row-layering" aria-live="polite">
+            {layering === 'outlining' ? 'Layering…' : 'Asked'}
+          </span>
+        ) : (
+          onLayer && (
+            <button
+              type="button"
+              className="row-act"
+              aria-label={`${layered ? 'Layer again' : 'Layer this commit'}: ${commit.subject}`}
+              data-tip={
+                layering === 'stalled'
+                  ? 'No layers came back · ask again'
+                  : layered
+                    ? 'Layer this commit again'
+                    : 'Layer this commit'
+              }
+              onClick={(e) => {
+                e.stopPropagation()
+                onLayer()
+              }}
+            >
+              <Icon name="sparkle" size="sm" />
+            </button>
+          )
+        )}
         {threadCount > 0 && (
           <span className="row-count" title={plural(threadCount, 'thread')}>
             <Icon name="chat" size="sm" />
@@ -192,6 +227,8 @@ export function CommitRail({
   onToggleLayerFileViewed,
   onMarkLayerFiles,
   onClearLayerFiles,
+  commitLayersRequest = null,
+  onLayerCommit,
   ...tree
 }: {
   commits: readonly CommitInfo[]
@@ -212,6 +249,9 @@ export function CommitRail({
   onToggleLayerFileViewed?: (path: string, layer: ResolvedLayer) => void
   onMarkLayerFiles?: (paths: string[], layer: ResolvedLayer) => void
   onClearLayerFiles?: (paths: string[], layer: ResolvedLayer) => void
+  commitLayersRequest?: CommitLayersRequest
+  /** Asks the agent for one commit's layers; absent while it cannot be asked. */
+  onLayerCommit?: (sha: string) => void
 } & Omit<FileTreeProps, 'files' | 'notes' | 'forceOpen' | 'viewed' | 'threads'>) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   const toggle = (sha: string) =>
@@ -262,6 +302,15 @@ export function CommitRail({
               onPick={() => onPick(commit.sha)}
               onMarkFiles={onMarkCommitFiles}
               onClearFiles={onClearCommitFiles}
+              layering={
+                commitLayersRequest?.sha === commit.sha ? commitLayersRequest.request : undefined
+              }
+              layered={(layers?.length ?? 0) > 0}
+              onLayer={
+                onLayerCommit && files && files.length > 0
+                  ? () => onLayerCommit(commit.sha)
+                  : undefined
+              }
             />
             {layers && layers.length > 0 && (
               <div className="ch-steps">

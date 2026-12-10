@@ -276,7 +276,8 @@ Exactly one of:
 | `--stdin` | The same payload, piped |
 
 On a branch review, a post may also carry `commits`: a list of
-`{ "sha", "layers" }`, one entry per commit to layer for the Commits view, with
+`{ "sha", "layers" }`, one entry per commit to layer for the Commits view (the
+reviewer asks for one with **Layer this commit**), with
 `"sha": "uncommitted"` for the edits no commit holds. Each commit's layers
 follow the same rules, against that commit's own diff and its head-side lines.
 A post that names a commit replaces only that commit's layers; `layers` may be

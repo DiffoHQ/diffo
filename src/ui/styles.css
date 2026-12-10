@@ -8742,6 +8742,12 @@ button.sym-def:focus-visible .sym-pv-open {
   margin: 0 0 4px 23px;
 }
 
+.row-layering {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
 /* The derived trailing layer — attention, not accent: it is the agent's doing,
    not the reviewer's. */
 .row-layer-since .row-base {

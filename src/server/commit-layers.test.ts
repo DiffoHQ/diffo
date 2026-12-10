@@ -8,7 +8,7 @@ import { listCommitMessages } from './commits.js'
 import { DiffoDb } from './db.js'
 import { DeliveryQueue } from './delivery.js'
 import { createApp } from './index.js'
-import { buildLayersRequestPrompt, commitHunkListLines } from './prompt.js'
+import { buildCommitLayersPrompt } from './prompt.js'
 import { parseReview, ReviewStore } from './review.js'
 import { ChangesetStore } from './store.js'
 
@@ -209,24 +209,6 @@ describe('POST /api/review/layers with commits', () => {
     expect(payload.prompt).toContain('just opened')
   })
 
-  it('points the agent at git diff for the uncommitted files past the cap', () => {
-    const lines = commitHunkListLines([
-      {
-        sha: 'uncommitted',
-        subject: 'Uncommitted',
-        files: Array.from({ length: 301 }, (_, i) => ({
-          path: `u${i}.ts`,
-          oldPath: null,
-          status: 'added' as const,
-          kind: 'text' as const,
-          staged: false,
-          hunks: [],
-        })),
-      },
-    ])
-    expect(lines.at(-1)).toContain('`git diff HEAD`')
-  })
-
   it('keeps the steps layers when commits arrive next to them', async () => {
     const { app, review, first } = setup()
     const res = await post(app, {
@@ -298,62 +280,150 @@ describe('parseReview with commit layers', () => {
   })
 })
 
-describe('the layers ask on a branch with commits', () => {
-  it('lists the commits in a poll that comes right after the server starts', async () => {
+const poll = async (app: ReturnType<typeof setup>['app']) => {
+  const res = await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } })
+  return JSON.parse((await res.text()).trim()) as { kind: string; prompt: string }
+}
+
+const layerCommit = (app: ReturnType<typeof setup>['app'], sha: string) =>
+  app.request('/api/review/layers/commit', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sha }),
+  })
+
+describe('layering one commit', () => {
+  it('leaves the commits out of the steps ask', async () => {
     const { app, first, second } = setup()
     await app.request('/api/review/layers/request', { method: 'POST' })
-    const res = await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } })
-    const payload = JSON.parse((await res.text()).trim()) as { kind: string; prompt: string }
+    const payload = await poll(app)
+    expect(payload.kind).toBe('layers')
+    expect(payload.prompt).not.toContain(first)
+    expect(payload.prompt).not.toContain(second)
+    expect(payload.prompt).not.toContain('"commits"')
+  })
+
+  it('asks for one commit, with that commit’s own diff', async () => {
+    const { app, queue, first } = setup()
+    const res = await layerCommit(app, first)
+    expect(res.status).toBe(200)
+    expect(queue.layersRequest()).toBeNull()
+    expect(queue.commitLayersRequest()).toEqual({ sha: first, request: 'queued' })
+    const payload = await poll(app)
     expect(payload.kind).toBe('layers')
     expect(payload.prompt).toContain(`${first}  Parse the date`)
-    expect(payload.prompt).toContain(`${second}  Resolve weekdays`)
+    expect(payload.prompt).toContain('parse.test.ts')
+    expect(payload.prompt).not.toContain('weekday.ts')
+    expect(payload.prompt).toContain(`"sha": "${first}"`)
+    expect(queue.commitLayersRequest()).toEqual({ sha: first, request: 'outlining' })
   })
 
-  it('lists every commit when the file cap runs out, and caps only the files', () => {
-    const many = (prefix: string, n: number) =>
-      Array.from({ length: n }, (_, i) => ({
-        path: `${prefix}${i}.ts`,
-        oldPath: null,
-        status: 'added' as const,
-        kind: 'text' as const,
-        staged: false,
-        hunks: [],
-      }))
-    const lines = commitHunkListLines([
-      { sha: 'a'.repeat(40), subject: 'Big', files: many('a', 300) },
-      { sha: 'b'.repeat(40), subject: 'Next', files: many('b', 2) },
-    ])
-    expect(lines).toContain(`  ${'b'.repeat(40)}  Next`)
-    expect(lines.some((l) => l.includes('b0.ts'))).toBe(false)
-    expect(lines).toContain(`    … and 2 more files; read them with \`git show ${'b'.repeat(40)}\``)
+  it('is answered by a post of that commit, and not by a draft or another commit', async () => {
+    const { app, queue, review, first, second } = setup()
+    await layerCommit(app, first)
+    await poll(app)
+    const other = await post(app, {
+      commits: [{ sha: second, layers: [{ title: 'Days', files: ['weekday.ts'] }] }],
+    })
+    expect(((await other.json()) as { note?: string }).note).toBeUndefined()
+    expect(queue.commitLayersRequest()).toEqual({ sha: first, request: 'outlining' })
+    await post(app, {
+      draft: true,
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    })
+    expect(queue.commitLayersRequest()).toEqual({ sha: first, request: 'outlining' })
+    await post(app, {
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    })
+    expect(queue.commitLayersRequest()).toBeNull()
+    expect(queue.peekLayersAsk()).toBeNull()
+    expect(review.get().commitLayers?.[first]?.items.map((l) => l.title)).toEqual(['Parser'])
   })
 
-  it('lists each commit with its own hunks and the commits doctrine', () => {
-    const prompt = buildLayersRequestPrompt(
+  it('is not answered by a post of the steps, which keeps their note', async () => {
+    const { app, queue, review, first } = setup()
+    await layerCommit(app, first)
+    await poll(app)
+    const res = await post(app, {
+      items: [{ title: 'All of it', files: ['parse.ts', 'parse.test.ts', 'weekday.ts'] }],
+    })
+    expect(res.status).toBe(200)
+    expect(review.get().layers?.items.map((l) => l.title)).toEqual(['All of it'])
+    expect(queue.commitLayersRequest()).toEqual({ sha: first, request: 'outlining' })
+  })
+
+  it('waits while the steps are on their way, and refuses a commit not on the branch', async () => {
+    const { app, queue, first } = setup()
+    expect((await layerCommit(app, 'abc')).status).toBe(400)
+    expect((await layerCommit(app, 'f'.repeat(40))).status).toBe(400)
+    await app.request('/api/review/layers/request', { method: 'POST' })
+    expect((await layerCommit(app, first)).status).toBe(409)
+    await poll(app)
+    expect((await layerCommit(app, first)).status).toBe(409)
+    expect(queue.commitLayersRequest()).toBeNull()
+  })
+
+  it('lets the steps ask replace a parked commit ask', async () => {
+    const { app, queue, first } = setup()
+    await layerCommit(app, first)
+    await app.request('/api/review/layers/request', { method: 'POST' })
+    expect(queue.commitLayersRequest()).toBeNull()
+    expect(queue.layersRequest()).toBe('queued')
+  })
+
+  it('ends the ask when the commit left the branch before the poll', async () => {
+    const { app, queue, root, first } = setup()
+    await layerCommit(app, first)
+    git(root, 'reset', '-q', '--hard', 'main')
+    const payload = await poll(app)
+    expect(payload.prompt).toContain('no longer one of this changeset')
+    expect(queue.commitLayersRequest()).toBeNull()
+    expect(queue.peekLayersAsk()).toBeNull()
+  })
+
+  it('keeps a removed outline from stopping the commit the agent is layering', async () => {
+    const { app, queue, first } = setup()
+    await layerCommit(app, first)
+    await poll(app)
+    await app.request('/api/review/layers', { method: 'DELETE' })
+    expect(queue.layersStopped()).toBe(false)
+    expect(queue.commitLayersRequest()).toEqual({ sha: first, request: 'outlining' })
+  })
+
+  it('points the agent at git diff for the uncommitted files past the cap', () => {
+    const prompt = buildCommitLayersPrompt(
+      { repo: { name: 'r', branch: 'feature' } as never, changeset: null },
       {
-        repo: { name: 'r', branch: 'feature' } as never,
-        changeset: null,
-        commits: [
-          { sha: 'a'.repeat(40), subject: 'Parse the date', files: [] },
-          { sha: 'b'.repeat(40), subject: 'Resolve weekdays', files: [] },
-        ],
+        sha: 'uncommitted',
+        subject: '',
+        files: Array.from({ length: 301 }, (_, i) => ({
+          path: `u${i}.ts`,
+          oldPath: null,
+          status: 'added' as const,
+          kind: 'text' as const,
+          staged: false,
+          hunks: [],
+        })),
       },
-      null,
     )
-    expect(prompt).toContain('Commits: a branch with several commits can also be layered')
-    expect(prompt).toContain(`${'a'.repeat(40)}  Parse the date`)
-    expect(prompt).toContain(`${'b'.repeat(40)}  Resolve weekdays`)
+    expect(prompt).toContain('the uncommitted edits')
+    expect(prompt).toContain('… and 1 more files; read them with `git diff HEAD`')
   })
+})
 
-  it('says nothing about commits for a single commit', () => {
-    const prompt = buildLayersRequestPrompt(
-      {
-        repo: { name: 'r', branch: 'feature' } as never,
-        changeset: null,
-        commits: [{ sha: 'a'.repeat(40), subject: 'Only one', files: [] }],
-      },
-      null,
-    )
-    expect(prompt).not.toContain('Commits:')
+describe('a post with only commits', () => {
+  it('leaves the layers suggestion standing', async () => {
+    const { app, review, first } = setup()
+    review.suggestLayers('two ideas')
+    await post(app, {
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    })
+    expect(review.get().layersSuggested).toEqual({ reason: 'two ideas' })
   })
 })

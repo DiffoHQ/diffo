@@ -1139,10 +1139,10 @@ export const LAYERS = {
   /** The open's ask, under "When it helps": the agent may decline, out loud. */
   skip: 'the open asked for these, not the reviewer, so whether this change needs layers is your call: when it is one idea a reader follows top to bottom — a small fix, a file or two, a wide diff that is one mechanical move — skip them with `diffo layers --skip "<why, in one line>"` and the reviewer reads it file by file. Most changes read better in layers; when unsure, layer it',
   commits:
-    'a branch with several commits can also be layered commit by commit, for the Commits view: under "commits", one entry per commit you layer, { "sha": "<the full sha the ask lists>", "layers": [...] }, the uncommitted edits as "sha": "uncommitted". Each commit\'s layers follow the same rules, claimed against that commit\'s own diff and its head-side line ranges, never the cumulative one; a layer never holds lines of two commits. Layer the commits when each one has a purpose of its own and the reviewer reads the branch the way it was written; post the steps, and the commits next to them; a post with only commits does not answer this ask. A post that names a commit replaces only that commit\'s layers',
+    'the reviewer can ask for the layers of one commit, for the Commits view ("Layer this commit"): that ask names the commit and lists its own diff. Post under "commits": [{ "sha": "<the full sha the ask names>", "layers": [...] }], the uncommitted edits as "sha": "uncommitted". The layers follow the same rules, claimed against that commit\'s own diff and its head-side line ranges, never the cumulative one. A post with only "commits" replaces the layers of the commits it names and leaves the steps as they are',
   /** The payload, in one line. */
   shape:
-    '{ "preset": { "id": "<the preset id the ask names>", "picked": true (only when the ask left the pick to you), "why": "<one line, only when picked>" }, "draft": true (only on the quick first pass), "commits": [{ "sha": "<full sha>", "layers": [ …the same layer shape… ] }] (optional), "layers": [{ "title": "…", "summary": "…", "kind": "mechanical" | "background" (optional), "files": ["src/a.ts", { "path": "src/b.ts", "note": "why this file is in this step", "highlight": ["12-18", "40"] }, "src/c.ts:12-40"], "decisions": [{ "text": "…", "detail": "…", "at": "src/a.ts:12-18" | ["src/a.ts:12-18", "test/a.test.ts:40"] }] (optional, at most five) }] } — a bare list of layers is accepted too, as layers following no preset',
+    '{ "preset": { "id": "<the preset id the ask names>", "picked": true (only when the ask left the pick to you), "why": "<one line, only when picked>" }, "draft": true (only on the quick first pass), "layers": [{ "title": "…", "summary": "…", "kind": "mechanical" | "background" (optional), "files": ["src/a.ts", { "path": "src/b.ts", "note": "why this file is in this step", "highlight": ["12-18", "40"] }, "src/c.ts:12-40"], "decisions": [{ "text": "…", "detail": "…", "at": "src/a.ts:12-18" | ["src/a.ts:12-18", "test/a.test.ts:40"] }] (optional, at most five) }] } — a bare list of layers is accepted too, as layers following no preset',
 } as const
 
 /**
@@ -1701,7 +1701,6 @@ export interface PromptContext {
   /** The reviewer's standing voice instructions (Settings → Voice), as
    * stored; empty or absent means the default. Ignored off a pull request. */
   voiceSetting?: string | null
-  commits?: readonly AskCommit[]
 }
 
 export interface AskCommit {
@@ -2206,7 +2205,7 @@ export function buildSubmittedPrompt(ctx: PromptContext, submitted: Submitted): 
 export function buildLayersRequestPrompt(
   ctx: PromptContext,
   existing: Pick<Layer, 'title'>[] | null,
-  ask: Exclude<LayersAsk, { kind: 'add' }> = { kind: 'auto' },
+  ask: Exclude<LayersAsk, { kind: 'add' | 'commit' }> = { kind: 'auto' },
   settings: LayersPresetSettings = DEFAULT_PRESET_SETTINGS,
 ): string {
   const refresh = existing !== null && existing.length > 0
@@ -2249,9 +2248,6 @@ export function buildLayersRequestPrompt(
     `Highlights: ${D.layers.highlight}.`,
     '',
     ...(ctx.changeset ? [...hunkListLines(ctx.changeset), ''] : []),
-    ...(ctx.commits && ctx.commits.length > 1
-      ? [`Commits: ${D.layers.commits}.`, '', ...commitHunkListLines(ctx.commits), '']
-      : []),
     `Decisions: ${D.layers.decisions}.`,
     '',
     `Shape: ${LAYERS.shape}`,
@@ -2315,7 +2311,7 @@ export function buildLayersAddPrompt(
  * outline follows.
  */
 function presetLines(
-  ask: Exclude<LayersAsk, { kind: 'add' }>,
+  ask: Exclude<LayersAsk, { kind: 'add' | 'commit' }>,
   settings: LayersPresetSettings,
 ): string[] {
   const quote = (text: string) => text.replace(/\s+/g, ' ').trim()
@@ -2391,28 +2387,50 @@ export function hunkListLines(changeset: Changeset): string[] {
   return lines
 }
 
-export function commitHunkListLines(commits: readonly AskCommit[]): string[] {
-  const lines = ["The branch's commits, oldest first, each with its own files and hunks:"]
-  let budget = HUNK_LIST_CAP
-  for (const commit of commits) {
-    lines.push(`  ${commit.sha}  ${commit.subject}`)
-    const shown = commit.files.slice(0, Math.max(0, budget))
-    budget -= shown.length
-    for (const file of shown) {
-      const spans =
-        file.hunks.length === 0
-          ? '(no hunks)'
-          : file.hunks.map((h) => formatSpan(hunkHeadSpan(h))).join(' · ')
-      lines.push(`    ${file.path}  ${spans}`)
-    }
-    if (shown.length < commit.files.length) {
-      const read = commit.sha === UNCOMMITTED ? 'git diff HEAD' : `git show ${commit.sha}`
-      lines.push(
-        `    … and ${commit.files.length - shown.length} more files; read them with \`${read}\``,
-      )
-    }
+function commitFileLines(commit: AskCommit): string[] {
+  const shown = commit.files.slice(0, HUNK_LIST_CAP)
+  const lines = shown.map((file) => {
+    const spans =
+      file.hunks.length === 0
+        ? '(no hunks)'
+        : file.hunks.map((h) => formatSpan(hunkHeadSpan(h))).join(' · ')
+    return `  ${file.path}  ${spans}`
+  })
+  if (shown.length < commit.files.length) {
+    const read = commit.sha === UNCOMMITTED ? 'git diff HEAD' : `git show ${commit.sha}`
+    lines.push(
+      `  … and ${commit.files.length - shown.length} more files; read them with \`${read}\``,
+    )
   }
   return lines
+}
+
+/**
+ * The reviewer pressed "Layer this commit" in the Commits view: the layers of
+ * that one commit, claimed against its own diff. Small on purpose: the commit's
+ * files and hunks, the rules a layer follows, and the post shape.
+ */
+export function buildCommitLayersPrompt(ctx: PromptContext, commit: AskCommit): string {
+  const D = doctrineFor(ctx.changeset, ctx.voiceSetting)
+  const name =
+    commit.sha === UNCOMMITTED ? 'the uncommitted edits' : `${commit.sha}  ${commit.subject}`
+  return [
+    `The reviewer asked you to layer one commit in \`${ctx.repo.name}\` (branch \`${ctx.repo.branch}\`), for the Commits view: ${name}. Its row reads "Outlining…" until you post. Layer this commit only; the steps stay as they are.`,
+    '',
+    `Each layer is ${D.layers.what}. Title: ${D.layers.title}. Summary: ${D.layers.summary}.`,
+    '',
+    `${D.layers.order}. ${D.layers.mechanical}. ${D.layers.background}.`,
+    '',
+    `Files: ${D.layers.files}. Claim the commit's own diff, by its head-side line ranges, never the branch's cumulative diff:`,
+    ...commitFileLines(commit),
+    '',
+    `Shape: { "commits": [{ "sha": "${commit.sha}", "layers": [ … ] }] }, each layer as \`diffo help layers\` shows it. The post replaces this commit's layers only.`,
+    '',
+    `Post it: \`${CLI_COMMANDS.layers}\` (\`${CLI_COMMANDS.layersStdin}\`). If the post is refused, tell the reviewer in chat. Nothing else is owed for this item — no reply, no comment.`,
+    '',
+    `Keep one poll listening while you do: \`${CLI_COMMANDS.poll}\` (${POLL_STANCE}).`,
+    '',
+  ].join('\n')
 }
 
 /** The four fields of a preset, as the agent is told to write them. */
