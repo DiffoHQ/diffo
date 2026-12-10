@@ -58,7 +58,9 @@ comment. On a pull request the comment goes to the agent only: GitHub has no
 comments on commits.
 
 A rebase or an amend that keeps the message carries the comment to the new
-commit. If the message changed, or the commit was squashed or dropped, the
+commit. The messages are compared with their outer whitespace trimmed. When two
+commits on the branch have the same message, the comment does not move. If the
+message changed, or the commit was squashed or dropped, the
 thread moves to the ones the changeset left behind; a comment already sent to
 the agent counts as addressed.
 

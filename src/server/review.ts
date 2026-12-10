@@ -941,11 +941,7 @@ export class ReviewStore {
    */
   reconcileCommits(listed: readonly CommitMessage[]): void {
     const shas = new Set(listed.map((c) => c.sha))
-    const byMessage = new Map<string, CommitMessage>()
-    for (const c of listed) {
-      const key = messageKey(c.subject, c.body)
-      if (!byMessage.has(key)) byMessage.set(key, c)
-    }
+    const byMessage = commitWithMessage(listed)
     let changed = false
     const threads = this.state.threads.map((thread) => {
       if (thread.anchor.kind !== 'commit') return thread
@@ -953,8 +949,8 @@ export class ReviewStore {
       const moved =
         shas.has(thread.anchor.sha) || !frozen
           ? undefined
-          : byMessage.get(messageKey(frozen.subject, frozen.body ?? ''))
-      const anchor = moved ? { ...thread.anchor, sha: moved.sha } : thread.anchor
+          : byMessage(frozen.subject, frozen.body ?? '')
+      const anchor = moved ? { ...thread.anchor, sha: moved } : thread.anchor
       const exists = shas.has(anchor.sha)
       // Unlike a hunk thread's, a commit thread's liveness is this flag alone
       // (`threadsInChangeset`), so it is set whatever the state: an addressed or
@@ -1649,20 +1645,17 @@ export interface CommitMessage {
   body: string
 }
 
-const messageKey = (subject: string, body: string): string => `${subject}\n\n${body}`
-
-const trimmedMessageKey = (subject: string, body: string): string =>
-  messageKey(subject.trim(), body.trim())
+const messageKey = (subject: string, body: string): string => `${subject.trim()}\n\n${body.trim()}`
 
 function commitWithMessage(
   listed: readonly CommitMessage[],
 ): (subject: string, body: string) => string | undefined {
   const bySha = new Map<string, string | null>()
   for (const c of listed) {
-    const key = trimmedMessageKey(c.subject, c.body)
+    const key = messageKey(c.subject, c.body)
     bySha.set(key, bySha.has(key) ? null : c.sha)
   }
-  return (subject, body) => bySha.get(trimmedMessageKey(subject, body)) ?? undefined
+  return (subject, body) => bySha.get(messageKey(subject, body)) ?? undefined
 }
 
 /** Dropped when malformed — the thread keeps its anchor's subject regardless. */
