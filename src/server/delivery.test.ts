@@ -1192,6 +1192,17 @@ describe('DeliveryQueue — the layers request', () => {
     q.end()
   })
 
+  it('keeps an ask parked while a poll was still delivering the one before it', () => {
+    const q = new DeliveryQueue()
+    q.enqueueLayers({ kind: 'commit', sha: 'a'.repeat(40) })
+    const snapshot = q.take()!
+    q.enqueueLayers({ kind: 'commit', sha: 'b'.repeat(40) })
+    q.confirm(snapshot, [])
+    expect(q.peekLayersAsk()).toEqual({ kind: 'commit', sha: 'a'.repeat(40) })
+    expect(q.take()).toMatchObject({ kind: 'layers', ask: { sha: 'b'.repeat(40) } })
+    q.end()
+  })
+
   it('asking again over a stalled outline withdraws it and parks the new ask', async () => {
     const q = new DeliveryQueue(undefined, undefined, {}, { outlineStallMs: 30 })
     q.enqueueLayers()

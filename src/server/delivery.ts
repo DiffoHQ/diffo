@@ -484,6 +484,12 @@ export class DeliveryQueue {
     return this.standingAsk()?.kind === 'commit' ? null : this.requestState()
   }
 
+  /** An ask for one commit's layers is parked or in the agent's hands. */
+  commitAskStanding(): boolean {
+    const request = this.commitLayersRequest()?.request
+    return request === 'queued' || request === 'outlining'
+  }
+
   /** The commit a standing ask wants layered, and where that ask stands. */
   commitLayersRequest(): { sha: string; request: Exclude<LayersRequest, null> } | null {
     const ask = this.standingAsk()
@@ -1294,7 +1300,7 @@ export class DeliveryQueue {
     this.quietPolls = 0
     if (snapshot.kind === 'layers') {
       const bucket = this.bucket()
-      bucket.layers = null
+      if (bucket.layers === snapshot.ask) bucket.layers = null
       bucket.asked = snapshot.ask
       bucket.outlining = Date.now()
       this.armOutlineWatch()

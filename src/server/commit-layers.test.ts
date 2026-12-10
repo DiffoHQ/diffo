@@ -367,12 +367,53 @@ describe('layering one commit', () => {
     expect(queue.commitLayersRequest()).toBeNull()
   })
 
-  it('lets the steps ask replace a parked commit ask', async () => {
+  it.each([false, true])(
+    'refuses the steps ask while a commit ask stands (in the agent’s hands: %s)',
+    async (polled) => {
+      const { app, queue, first } = setup()
+      await layerCommit(app, first)
+      if (polled) await poll(app)
+      const res = await app.request('/api/review/layers/request', { method: 'POST' })
+      expect(res.status).toBe(409)
+      expect(queue.commitLayersRequest()).toEqual({
+        sha: first,
+        request: polled ? 'outlining' : 'queued',
+      })
+      expect(queue.layersRequest()).toBeNull()
+    },
+  )
+
+  it('asks nothing at open while a commit ask stands', async () => {
     const { app, queue, first } = setup()
     await layerCommit(app, first)
-    await app.request('/api/review/layers/request', { method: 'POST' })
-    expect(queue.commitLayersRequest()).toBeNull()
-    expect(queue.layersRequest()).toBe('queued')
+    const res = await app.request('/api/review/layers/request', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ atOpen: true }),
+    })
+    expect(await res.json()).toMatchObject({ asked: false })
+    expect(queue.commitLayersRequest()).toEqual({ sha: first, request: 'queued' })
+  })
+
+  it.each([false, true])(
+    'refuses a second commit ask while one stands (in the agent’s hands: %s)',
+    async (polled) => {
+      const { app, queue, first, second } = setup()
+      await layerCommit(app, first)
+      if (polled) await poll(app)
+      const res = await layerCommit(app, second)
+      expect(res.status).toBe(409)
+      expect(queue.commitLayersRequest()?.sha).toBe(first)
+    },
+  )
+
+  it('omits the next step when the commit left the branch', async () => {
+    const { app, root, first } = setup()
+    await layerCommit(app, first)
+    git(root, 'reset', '-q', '--hard', 'main')
+    const res = await app.request('/api/agent/poll', { headers: { 'x-diffo-agent': 'cli' } })
+    const payload = JSON.parse((await res.text()).trim()) as Record<string, unknown>
+    expect(payload).not.toHaveProperty('next_step')
   })
 
   it('ends the ask when the commit left the branch before the poll', async () => {

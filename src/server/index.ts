@@ -1404,7 +1404,8 @@ export function createApp(
         (state.layers !== undefined && !state.layers.draft) ||
         state.layersSkipped !== undefined ||
         (store?.get().files.length ?? 0) === 0 ||
-        request === 'queued'
+        request === 'queued' ||
+        queue.commitAskStanding()
       ) {
         return c.json({ ok: true, asked: false, atOpen: mode, request })
       }
@@ -1455,6 +1456,12 @@ export function createApp(
       ask = { kind: 'preset', id: preset.id, ...withNote }
       kind = preset.builtIn ? 'built-in' : 'custom'
     }
+    if (queue.commitAskStanding()) {
+      return c.json(
+        { error: 'the agent is layering a commit; ask again once those layers are posted' },
+        409,
+      )
+    }
     // A click while an ask is already on its way replaces the ask; one over a
     // stalled outline is a new one (enqueueLayers withdraws the stalled one).
     const before = queue.layersRequest()
@@ -1485,7 +1492,7 @@ export function createApp(
       return c.json({ error: 'a "sha" names the commit to layer' }, 400)
     }
     const request = queue.layersRequest()
-    if (request === 'queued' || request === 'outlining') {
+    if (request === 'queued' || request === 'outlining' || queue.commitAskStanding()) {
       return c.json(
         { error: 'the agent is on its way to the layers; ask again once they are posted' },
         409,
@@ -1499,6 +1506,14 @@ export function createApp(
       )
     }
     queue.enqueueLayers({ kind: 'commit', sha })
+    const state = review.get()
+    ctx.telemetry?.layersRequested({
+      kind: reviewKind(),
+      suggested: false,
+      refresh: (state.commitLayers?.[sha]?.items.length ?? 0) > 0,
+      preset: 'commit',
+      note: false,
+    })
     return c.json({ ok: true, request: queue.commitLayersRequest(), presence: queue.presence() })
   })
 
@@ -2634,10 +2649,14 @@ export function createApp(
           const payload = {
             ...inner,
             ...(owed.length > 0 ? { owed } : {}),
-            next_step: nextStepFor(inner.kind, inner.threadIds.length, {
-              owed: owed.length,
-              midWork: queue.owed().length > 0,
-            }),
+            ...(askedCommit !== null && commitAsk === null
+              ? {}
+              : {
+                  next_step: nextStepFor(inner.kind, inner.threadIds.length, {
+                    owed: owed.length,
+                    midWork: queue.owed().length > 0,
+                  }),
+                }),
           }
           await s.write(JSON.stringify(payload))
           // If the client vanished during the write, don't mark it delivered: Hono's
