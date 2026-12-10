@@ -8736,6 +8736,26 @@ button.sym-def:focus-visible .sym-pv-open {
   margin: 0 0 4px 27px;
 }
 
+.ch-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 4px 23px;
+}
+
+.row-layering {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.row-layering:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 /* The derived trailing layer — attention, not accent: it is the agent's doing,
    not the reviewer's. */
 .row-layer-since .row-base {

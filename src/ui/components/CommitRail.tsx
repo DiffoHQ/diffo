@@ -1,9 +1,12 @@
 import { useState } from 'react'
 import type { ReviewThread } from '../../shared/review.js'
 import { type CommitInfo, type FileChange, UNCOMMITTED } from '../../shared/types.js'
+import type { CommitLayersRequest } from '../api.js'
 import { fileMarks, isFileViewed } from '../fileMarks.js'
+import { layerKey, type ResolvedLayer } from '../layers.js'
 import { timeAgo } from '../markdown.js'
 import { Icon } from './Icon.js'
+import { LayerFiles, LayerRow } from './LayerRail.js'
 import { MarkBox } from './MarkBox.js'
 import { FileTree, type FileTreeProps } from './Nav.js'
 
@@ -50,6 +53,9 @@ function CommitRow({
   onPick,
   onMarkFiles,
   onClearFiles,
+  layering,
+  layered = false,
+  onLayer,
 }: {
   commit: CommitInfo
   /** The commit's own diff; undefined while it loads. */
@@ -62,6 +68,11 @@ function CommitRow({
   onPick: () => void
   onMarkFiles?: (files: readonly FileChange[]) => void
   onClearFiles?: (files: readonly FileChange[]) => void
+  /** Where the reviewer's ask for this commit's layers stands, if one does. */
+  layering?: NonNullable<CommitLayersRequest>['request']
+  /** The commit has layers already: the action asks for them again. */
+  layered?: boolean
+  onLayer?: () => void
 }) {
   const p = files ? commitProgress(files, viewed) : null
   const allDone = p !== null && p.files > 0 && p.doneFiles === p.files
@@ -146,6 +157,35 @@ function CommitRow({
         </span>
       </button>
       <span className="row-right">
+        <span className="row-layering" aria-live="polite">
+          {layering === 'outlining' ? 'Layering…' : layering === 'queued' ? 'Asked' : ''}
+        </span>
+        {layering !== 'queued' && layering !== 'outlining' && onLayer && (
+          <button
+            type="button"
+            className="row-act"
+            aria-label={`${
+              layering === 'stalled'
+                ? 'No layers came back, ask again'
+                : layered
+                  ? 'Layer again'
+                  : 'Layer this commit'
+            }: ${commit.subject}`}
+            data-tip={
+              layering === 'stalled'
+                ? 'No layers came back · ask again'
+                : layered
+                  ? 'Layer this commit again'
+                  : 'Layer this commit'
+            }
+            onClick={(e) => {
+              e.stopPropagation()
+              onLayer()
+            }}
+          >
+            <Icon name="sparkle" size="sm" />
+          </button>
+        )}
         {threadCount > 0 && (
           <span className="row-count" title={plural(threadCount, 'thread')}>
             <Icon name="chat" size="sm" />
@@ -178,12 +218,20 @@ export function CommitRail({
   activeSha,
   onPick,
   viewed,
-  threads,
+  threadsBySha,
   messageThreads,
   onMarkCommitFiles,
   onClearCommitFiles,
   loading = false,
   error,
+  layersBySha,
+  activeLayerKey,
+  onPickLayer,
+  onToggleLayerFileViewed,
+  onMarkLayerFiles,
+  onClearLayerFiles,
+  commitLayersRequest = null,
+  onLayerCommit,
   ...tree
 }: {
   commits: readonly CommitInfo[]
@@ -191,14 +239,22 @@ export function CommitRail({
   activeSha: string | null
   onPick: (sha: string) => void
   viewed: ReadonlySet<string>
-  /** Threads by the path they are on; a row counts the ones on its files. */
-  threads?: Map<string, ReviewThread[]>
+  threadsBySha?: ReadonlyMap<string, Map<string, ReviewThread[]>>
   /** Threads on a commit's message, by sha; counted on that commit's row. */
   messageThreads?: ReadonlyMap<string, ReviewThread[]>
   onMarkCommitFiles?: (files: readonly FileChange[]) => void
   onClearCommitFiles?: (files: readonly FileChange[]) => void
   loading?: boolean
   error?: string
+  layersBySha?: ReadonlyMap<string, readonly ResolvedLayer[]>
+  activeLayerKey?: string | null
+  onPickLayer?: (sha: string, key: string) => void
+  onToggleLayerFileViewed?: (path: string, layer: ResolvedLayer) => void
+  onMarkLayerFiles?: (paths: string[], layer: ResolvedLayer) => void
+  onClearLayerFiles?: (paths: string[], layer: ResolvedLayer) => void
+  commitLayersRequest?: CommitLayersRequest
+  /** Asks the agent for one commit's layers; absent while it cannot be asked. */
+  onLayerCommit?: (sha: string) => void
 } & Omit<FileTreeProps, 'files' | 'notes' | 'forceOpen' | 'viewed' | 'threads'>) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   const toggle = (sha: string) =>
@@ -208,9 +264,11 @@ export function CommitRail({
       else next.add(sha)
       return next
     })
+  const layerThreads = (sha: string, layer: ResolvedLayer) =>
+    layer.files.reduce((n, f) => n + (threadsBySha?.get(sha)?.get(f.file.path)?.length ?? 0), 0)
   const threadCount = (sha: string, files: readonly FileChange[] | undefined) =>
     (files ?? []).reduce(
-      (n, f) => n + (threads?.get(f.path)?.length ?? 0),
+      (n, f) => n + (threadsBySha?.get(sha)?.get(f.path)?.length ?? 0),
       messageThreads?.get(sha)?.length ?? 0,
     )
 
@@ -232,6 +290,7 @@ export function CommitRail({
         const files = filesBySha.get(commit.sha)
         const open = opened.has(commit.sha)
         const pending = commit.sha === UNCOMMITTED
+        const layers = layersBySha?.get(commit.sha)
         return (
           <div key={commit.sha} className="ch-layer">
             {pending && <div className="rail-rule" />}
@@ -246,14 +305,73 @@ export function CommitRail({
               onPick={() => onPick(commit.sha)}
               onMarkFiles={onMarkCommitFiles}
               onClearFiles={onClearCommitFiles}
+              layering={
+                commitLayersRequest?.sha === commit.sha ? commitLayersRequest.request : undefined
+              }
+              layered={(layers?.length ?? 0) > 0}
+              onLayer={
+                onLayerCommit && files && files.length > 0
+                  ? () => onLayerCommit(commit.sha)
+                  : undefined
+              }
             />
+            {layers && layers.length > 0 && (
+              <div className="ch-steps">
+                {layers.map((layer, index) => {
+                  const key = layerKey(layer)
+                  const active = commit.sha === activeSha
+                  const layerOpen = opened.has(`${commit.sha}:${key}`)
+                  return (
+                    <div key={key} className="ch-layer">
+                      <LayerRow
+                        label={layer.derived ? 'Not in any layer' : undefined}
+                        layer={layer}
+                        index={index}
+                        current={active && key === activeLayerKey}
+                        open={layerOpen}
+                        onToggleOpen={() => toggle(`${commit.sha}:${key}`)}
+                        viewed={viewed}
+                        threadCount={layerThreads(commit.sha, layer)}
+                        onPick={() => onPickLayer?.(commit.sha, key)}
+                        onMarkFiles={onMarkLayerFiles}
+                        onClearFiles={onClearLayerFiles}
+                      />
+                      {layerOpen && layer.files.length > 0 && (
+                        <div className="ch-files">
+                          <LayerFiles
+                            layer={layer}
+                            viewed={viewed}
+                            {...tree}
+                            threads={threadsBySha?.get(commit.sha)}
+                            selectedPath={active ? tree.selectedPath : null}
+                            onPickFile={
+                              tree.onPickFile
+                                ? (path) => {
+                                    if (!active || key !== activeLayerKey) {
+                                      onPickLayer?.(commit.sha, key)
+                                    }
+                                    tree.onPickFile?.(path)
+                                  }
+                                : undefined
+                            }
+                            onToggleFileViewed={onToggleLayerFileViewed}
+                            onMarkFiles={onMarkLayerFiles}
+                            onClearFiles={onClearLayerFiles}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
             {open && files && files.length > 0 && (
               <div className="ch-files">
                 <FileTree
                   files={files}
                   viewed={viewed}
                   {...tree}
-                  threads={threads}
+                  threads={threadsBySha?.get(commit.sha)}
                   selectedPath={commit.sha === activeSha ? tree.selectedPath : null}
                   onPickFile={
                     tree.onPickFile

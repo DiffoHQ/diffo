@@ -16,6 +16,8 @@ import {
   type AnchoredLines,
   type Audience,
   type Author,
+  allLayerIds,
+  type CommitLayers,
   type Coverage,
   type DraftOrigin,
   EMPTY_REVIEW,
@@ -45,7 +47,7 @@ import {
   type ThreadIntent,
   type ThreadState,
 } from '../shared/review.js'
-import type { ChangesetSpec } from '../shared/types.js'
+import { type ChangesetSpec, UNCOMMITTED } from '../shared/types.js'
 import { type DiffoDb, type ReviewScope, reviewerHubKey } from './db.js'
 import { getBranchName } from './git.js'
 
@@ -656,6 +658,7 @@ export class ReviewStore {
       landed,
       title,
       layers,
+      commitLayers,
       layersSuggested,
       layersSkipped,
       reviewers,
@@ -668,6 +671,7 @@ export class ReviewStore {
       !landed &&
       !title &&
       !layers &&
+      !commitLayers &&
       !layersSuggested &&
       !layersSkipped &&
       !reviewers &&
@@ -682,6 +686,7 @@ export class ReviewStore {
       title: _title,
       // The plan described the round that ended; the next one is outlined afresh.
       layers: _layers,
+      commitLayers: _commitLayers,
       layersSuggested: _suggested,
       layersSkipped: _skipped,
       // A seat belongs to the round: the next one's reviewers join again.
@@ -739,10 +744,62 @@ export class ReviewStore {
       ...rest,
       layers,
       ...(suggested ? { layersSuggested: suggested } : {}),
-      threads: reconcileLayerThreads(rest.threads, layers),
+      threads: reconcileLayerThreads(rest.threads, allLayerIds(layers, rest.commitLayers)),
     }
     this.commit()
     return layers
+  }
+
+  setCommitLayers(
+    entries: readonly { sha: string; items: readonly LayerInput[]; message?: AnchoredCommit }[],
+    draft = false,
+  ): Record<string, CommitLayers> {
+    const all = { ...(this.state.commitLayers ?? {}) }
+    const postedAt = new Date().toISOString()
+    for (const { sha, items, message } of entries) {
+      const kept = new Map((all[sha]?.items ?? []).map((l) => [l.title, l.id]))
+      all[sha] = {
+        items: items.map((item) => ({ id: kept.get(item.title) ?? randomUUID(), ...item })),
+        postedAt,
+        ...(message ? { message } : {}),
+        ...(draft ? { draft: true as const } : {}),
+      }
+    }
+    this.state = {
+      ...this.state,
+      commitLayers: all,
+      threads: reconcileLayerThreads(this.state.threads, allLayerIds(this.state.layers, all)),
+    }
+    this.commit()
+    return all
+  }
+
+  reconcileCommitLayers(listed: readonly CommitMessage[]): void {
+    const current = this.state.commitLayers
+    if (!current || listed.length === 0) return
+    const shas = new Set(listed.map((c) => c.sha))
+    const byMessage = commitWithMessage(listed)
+    const next: Record<string, CommitLayers> = {}
+    let changed = false
+    for (const [sha, layers] of Object.entries(current)) {
+      if (sha === UNCOMMITTED || shas.has(sha)) {
+        next[sha] = layers
+        continue
+      }
+      changed = true
+      const moved = layers.message
+        ? byMessage(layers.message.subject, layers.message.body ?? '')
+        : undefined
+      if (moved && !current[moved] && !next[moved]) next[moved] = layers
+    }
+    if (!changed) return
+    const { commitLayers: _old, ...rest } = this.state
+    this.state = {
+      ...rest,
+      ...(Object.keys(next).length > 0 ? { commitLayers: next } : {}),
+      threads: reconcileLayerThreads(rest.threads, allLayerIds(rest.layers, next)),
+    }
+    this.commit()
   }
 
   /**
@@ -774,7 +831,7 @@ export class ReviewStore {
     const { layers: _layers, ...rest } = this.state
     this.state = {
       ...rest,
-      threads: reconcileLayerThreads(rest.threads, { items: [], postedAt: '' }),
+      threads: reconcileLayerThreads(rest.threads, allLayerIds(undefined, rest.commitLayers)),
     }
     this.commit()
     return true
@@ -1215,6 +1272,7 @@ export function parseReview(raw: string): ReviewState | null {
   const landed = normalizeLanded(parsed.landed, now)
   const title = normalizeTitle(parsed.title)
   const layers = normalizeLayers(parsed.layers, now)
+  const commitLayers = normalizeCommitLayers(parsed.commitLayers, now)
   const layersSuggested = normalizeSuggested(parsed.layersSuggested)
   const skipReason = parseSuggestReason(
     (parsed.layersSkipped as { reason?: unknown } | null)?.reason,
@@ -1250,6 +1308,7 @@ export function parseReview(raw: string): ReviewState | null {
       : {}),
     ...(landed ? { landed } : {}),
     ...(layers ? { layers } : {}),
+    ...(commitLayers ? { commitLayers } : {}),
     ...(skipReason && !layers ? { layersSkipped: { reason: skipReason } } : {}),
     // Next to layers a suggestion is answered, whatever the file says: it is
     // kept for what it names, and no longer nudges.
@@ -1324,6 +1383,23 @@ function normalizeLayers(value: unknown, now: string): Layers | null {
     ...(shared ? { shared } : {}),
     ...(l.draft === true ? { draft: true as const } : {}),
   }
+}
+
+function normalizeCommitLayers(value: unknown, now: string): Record<string, CommitLayers> | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const out: Record<string, CommitLayers> = {}
+  for (const [sha, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (sha !== UNCOMMITTED && !/^[0-9a-f]{40}$/.test(sha)) continue
+    const layers = normalizeLayers(raw, now)
+    if (!layers) continue
+    const m = (raw as { message?: { subject?: unknown; body?: unknown } }).message
+    const message =
+      m && typeof m.subject === 'string'
+        ? { subject: m.subject, ...(typeof m.body === 'string' && m.body ? { body: m.body } : {}) }
+        : undefined
+    out[sha] = { ...layers, ...(message ? { message } : {}) }
+  }
+  return Object.keys(out).length > 0 ? out : null
 }
 
 function normalizeShared(value: unknown): SharedLayersFrom | null {
@@ -1424,8 +1500,8 @@ function migrateLegacySuggestion(value: unknown, now: string): ReviewThread | nu
  * `sent` thread was overtaken and reads as addressed; an open one stays as it
  * is and the UI files it with the threads the changeset left behind.
  */
-function reconcileLayerThreads(threads: ReviewThread[], layers: Layers): ReviewThread[] {
-  const ids = new Set(layers.items.map((l) => l.id))
+function reconcileLayerThreads(threads: ReviewThread[], layerIds: string[]): ReviewThread[] {
+  const ids = new Set(layerIds)
   return threads.map((thread) =>
     thread.anchor.kind === 'layer' && thread.state === 'sent' && !ids.has(thread.anchor.layerId)
       ? { ...thread, state: 'addressed' as const, updatedAt: new Date().toISOString() }
@@ -1516,6 +1592,20 @@ export interface CommitMessage {
 }
 
 const messageKey = (subject: string, body: string): string => `${subject}\n\n${body}`
+
+const trimmedMessageKey = (subject: string, body: string): string =>
+  messageKey(subject.trim(), body.trim())
+
+function commitWithMessage(
+  listed: readonly CommitMessage[],
+): (subject: string, body: string) => string | undefined {
+  const bySha = new Map<string, string | null>()
+  for (const c of listed) {
+    const key = trimmedMessageKey(c.subject, c.body)
+    bySha.set(key, bySha.has(key) ? null : c.sha)
+  }
+  return (subject, body) => bySha.get(trimmedMessageKey(subject, body)) ?? undefined
+}
 
 /** Dropped when malformed — the thread keeps its anchor's subject regardless. */
 function normalizeAnchoredCommit(value: unknown): AnchoredCommit | null {

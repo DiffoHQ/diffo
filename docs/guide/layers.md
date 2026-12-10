@@ -274,6 +274,13 @@ were wrong comes first, so stopping after two layers still means you read the
 two that matter most. By Concept, each layer needs only the ones before it.
 Mechanical and background layers always come last.
 
+## Layers inside a commit
+
+On a branch with several commits, you can ask the agent to layer one commit
+on its own, from that commit's row in the Commits view. The steps are not
+changed. [Read it commit by commit](/guide/commits#layers-inside-a-commit)
+shows how they read.
+
 ## The agent's side
 
 Two commands: `diffo layers --suggest "<why>" [--preset <id>]` at open, and

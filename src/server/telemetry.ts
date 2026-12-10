@@ -278,7 +278,7 @@ export interface LayersRequestedProps {
   atOpen?: 'auto' | 'always'
 }
 
-export type LayersAskKind = 'agent' | 'built-in' | 'custom' | 'one-time' | 'add'
+export type LayersAskKind = 'agent' | 'built-in' | 'custom' | 'one-time' | 'add' | 'commit'
 
 export interface FailedProps {
   step: FailedStep
