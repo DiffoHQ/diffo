@@ -534,8 +534,30 @@ about trust, and one thing more: they read the worktree and run none of it.
 In their payloads the attached agent is named `copilot agent`, where a review
 of the agent's own change says `author agent`.
 
-The guide and layers work as on any review, built from the description, the
-commits and the diff; the guide is skipped when the description already orients.
+Layers work as on any review, built from the description, the commits and the
+diff. The guide does not: on a pull request it is the **brief**, and the agent
+always posts it, first.
+
+### The brief
+
+The reviewer of someone else's pull request arrives with nothing: no session,
+no memory of the ask. The layers that follow are already the details. So the
+copilot's first post heads the Overview, and it is short enough to read before
+anything else:
+
+| | |
+| --- | --- |
+| **Command** | `diffo comment --brief --message "…"` |
+| **What** | Two or three sentences for someone who has not opened the diff, answering two questions: what is this pull request for, and what is different once it merges. When nothing should be, it says exactly that: *No behaviour should change* |
+| **Shape** | The agent's. A fix reads before and after, a feature says what it adds and what it leaves alone, a refactor what moved. The two questions are the form |
+| **How much** | Sixty words of prose at most. The server refuses one over that, with the count; a fenced block is not counted |
+| **Picture** | One artifact under the sentences, only when it shows what they cannot. Most briefs have none |
+| **Not in it** | A list of files or of changes, a reading order, a verdict. Layers and the Files tab own the first two |
+| **When** | Always, and before the layers, the draft included. With layers asked for at open, the open's note and the layers ask both say so |
+| **One per review** | Posting it again replaces the text, so a brief gone stale after a push is fixed in place |
+
+A brief is a pull request's only. On a change of your own the guide stays what
+it was, and `--brief` is refused.
 
 ## Where the agent's instructions live
 

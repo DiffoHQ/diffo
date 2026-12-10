@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Layers, ReviewThread } from '../../shared/review.js'
 import type { FileChange, Hunk } from '../../shared/types.js'
@@ -310,7 +310,7 @@ describe('LayerRail', () => {
     expect(rows()[0]!.querySelector('.row-count')).toBeNull()
   })
 
-  it('the guide is the Overview: a button in the head, not a row, and it opens it', () => {
+  it('the guide is the Overview: row 0 of the list, and it opens it', () => {
     const onOpenGuide = vi.fn()
     render(
       <LayerRail
@@ -322,14 +322,18 @@ describe('LayerRail', () => {
         onOpenGuide={onOpenGuide}
       />,
     )
-    const overview = document.querySelector('.lr-head .lr-ov')!
-    expect(overview.getAttribute('aria-label')).toBe('Overview')
-    expect(overview.getAttribute('title')).toBe('Overview: the agent’s guide')
+    const overview = document.querySelector('.rail-scroll .row-layer-overview')!
+    // The first row of the list, numbered 0, ahead of every layer.
+    expect(rows()[0]).toBe(overview)
+    expect(overview.querySelector('.row-num')!.textContent).toBe('0')
+    expect(overview.querySelector('.row-base')!.textContent).toBe('Overview')
+    expect(overview.querySelector('.ch-sub')!.textContent).toBe('the agent’s guide')
     expect(overview.hasAttribute('aria-current')).toBe(false)
-    // Not a row of the list: the list is the layers and nothing else.
-    expect(document.querySelector('.rail-scroll')!.textContent).not.toContain('Overview')
-    fireEvent.click(overview)
-    expect(onOpenGuide).toHaveBeenCalled()
+    // Nothing to mark: no checkbox, and no book left in the head.
+    expect(overview.querySelector('[role="checkbox"]')).toBeNull()
+    expect(document.querySelector('.lr-head .lr-ov')).toBeNull()
+    fireEvent.click(within(overview as HTMLElement).getByRole('button', { name: /Overview/ }))
+    expect(onOpenGuide).toHaveBeenCalledTimes(1)
   })
 
   it('on a pull request the description alone makes the Overview', () => {
@@ -348,8 +352,8 @@ describe('LayerRail', () => {
         onOpenGuide={() => {}}
       />,
     )
-    const overview = document.querySelector('.lr-head .lr-ov')!
-    expect(overview.getAttribute('title')).toBe('Overview: the pull request description')
+    const overview = document.querySelector('.row-layer-overview')!
+    expect(overview.querySelector('.ch-sub')!.textContent).toBe('the pull request description')
   })
 
   it('a layer whose files all left says so, and its mark is inert', () => {
@@ -693,7 +697,7 @@ describe('LayerRail — presets and background', () => {
     expect(about({})).toBe('You picked it.')
   })
 
-  it('among sections the Overview stays in the head, lit while the pane is on it', () => {
+  it('among sections the Overview is row 0 above them, lit while the pane is on it', () => {
     const guide = {
       id: 'g',
       anchor: { kind: 'changeset' as const },
@@ -714,12 +718,11 @@ describe('LayerRail — presets and background', () => {
       />,
     )
     const scroll = document.querySelector('.rail-scroll')!
-    // The list opens on its first section: the Overview is the book in the head.
-    expect(scroll.children[0]!.className).toBe('lr-sec')
-    expect(scroll.textContent).not.toContain('Overview')
-    const overview = document.querySelector('.lr-head .lr-ov')!
+    // The list opens on the Overview, then its first section.
+    expect(scroll.children[0]!.className).toBe('row row-layer row-layer-overview')
+    expect(scroll.children[1]!.className).toBe('lr-sec')
+    const overview = scroll.children[0]!
     expect(overview.querySelector('svg')).toBeTruthy()
-    expect(overview.getAttribute('title')).toContain('the agent’s guide')
     expect(overview.getAttribute('aria-current')).toBe('true')
     // The head is outside the scroller, so its menus are never clipped by the list.
     expect(scroll.querySelector('.lr-head')).toBeNull()

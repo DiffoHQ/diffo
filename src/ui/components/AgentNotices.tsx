@@ -23,6 +23,7 @@ const VERB: Record<AgentNotice['kind'], string> = {
   answer: 'answered',
   thread: 'opened a thread',
   guide: 'posted a guide to this change',
+  brief: 'posted the brief',
 }
 
 export function AgentNotices({
@@ -53,7 +54,13 @@ export function AgentNotices({
           <button
             type="button"
             className="notice-body"
-            title={n.kind === 'guide' ? 'read the guide' : 'open this thread'}
+            title={
+              n.kind === 'guide'
+                ? 'read the guide'
+                : n.kind === 'brief'
+                  ? 'read the brief'
+                  : 'open this thread'
+            }
             onClick={() => onOpen(n)}
           >
             <span className="avatar avatar-agent" aria-hidden="true">

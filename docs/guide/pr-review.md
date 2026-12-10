@@ -28,12 +28,21 @@ The review is exactly the one you know, with the pull request's side added:
   draft, CI running, or nothing when the PR is open and green. Click the title
   for the rest: author, `head → base`, checks with the commit count and last
   push, reviews, and the link to GitHub. The tab is named after the PR.
-- The description is the **Overview**: the book at the head of the Layers list, the place the
-  agent's guide takes on a local review, with the guide under it when the
-  agent posts one. Standing on it, the pane is **On the pull request**: the
-  description, your private threads, and the GitHub conversations you are part
-  of, in time order. Every other review body and conversation comment, bots
-  included, waits behind **N more from others** until you open it.
+- The review opens on the **Overview**: a card with the pull request's title
+  and, under it, your agent's **brief**, two or three sentences on what the
+  pull request is for and what is different once it merges. The agent writes
+  it first, so it is there while the layers are still being written; until it
+  lands the card says the agent is reading the change. A picture rides under
+  the brief only when one explains what the sentences cannot. Once there are
+  layers the card ends in **Read key changes**; with none, it heads the file
+  list. **0 Overview**, the first row of the Layers list, brings you back to it,
+  and so does `[` from the first layer.
+- Under the card, **Author's description** is the description as the author
+  wrote it. It is open until the brief arrives and folds once it has; your own
+  click on it stands either way. Then **On the pull request**: your private
+  threads and the GitHub conversations you are part of, in time order. Every
+  other review body and conversation comment, bots included, waits behind
+  **N more from others** until you open it.
 - Inline review threads from GitHub sit at their lines as blue cards, with the
   real logins and avatars. A thread whose line left the diff reads with the
   threads the changeset left behind, marked **outdated**.

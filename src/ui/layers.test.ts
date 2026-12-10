@@ -597,6 +597,9 @@ describe('layerKey / findGuide', () => {
       thread('g2', { kind: 'changeset' }, 'agent'),
     ]
     expect(findGuide(guides)?.id).toBe('g2')
+    // A pull request's brief is the guide, whatever the agent says after it.
+    const brief = { ...thread('b', { kind: 'changeset' }, 'agent'), brief: true as const }
+    expect(findGuide([brief, ...guides])?.id).toBe('b')
   })
 })
 

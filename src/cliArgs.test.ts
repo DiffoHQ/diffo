@@ -245,6 +245,36 @@ describe('parseCliArgs — agent verbs', () => {
     expect((comment as { message: string }).message).toMatch(/reply <threadId> --as/)
   })
 
+  it('comment takes --brief alone: no file, no line, nothing riding it', () => {
+    expect(parseCliArgs(['comment', '--brief', '-m', 'Adds weekly emails.'])).toMatchObject({
+      kind: 'comment',
+      file: null,
+      line: null,
+      message: 'Adds weekly emails.',
+      brief: true,
+    })
+    // An ordinary comment carries no mark.
+    expect(parseCliArgs(['comment', '-m', 'x'])).not.toHaveProperty('brief')
+    for (const extra of [
+      ['a.ts'],
+      ['--pr-comment', 'tell the author'],
+      ['--suggest-reply', 'yes'],
+      ['--question', '{"q": "Which one is it?", "options": ["The first way", "The second way"]}'],
+      ['--as', 'Vera'],
+    ]) {
+      const parsed = parseCliArgs(['comment', '--brief', '-m', 'x', ...extra])
+      expect(parsed, extra.join(' ')).toMatchObject({ kind: 'error' })
+    }
+    expect(parseCliArgs(['comment', 'a.ts', '--brief', '-m', 'x'])).toMatchObject({
+      kind: 'error',
+      message: expect.stringMatching(/--brief takes no a file/),
+    })
+    expect(parseCliArgs(['reply', 't-1', '--brief', '-m', 'x'])).toMatchObject({
+      kind: 'error',
+      message: "'reply' takes no --brief",
+    })
+  })
+
   it('reply and comment take --pr-comment, multi-line and trimmed; other verbs refuse it', () => {
     expect(
       parseCliArgs([

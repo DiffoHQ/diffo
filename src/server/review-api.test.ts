@@ -282,6 +282,18 @@ describe('review API', () => {
     expect(((await resolved.json()) as ReviewThread).state).toBe('resolved')
   })
 
+  it('a brief is refused off a pull request, where the guide is an ordinary comment', async () => {
+    const { app, review } = setup()
+    const res = await post(app, '/api/review/threads', {
+      author: 'agent',
+      brief: true,
+      text: 'Adds weekly emails.',
+    })
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { error: string }).error).toMatch(/pull request/)
+    expect(review.get().threads).toHaveLength(0)
+  })
+
   it("a reply to the agent's own comment sends the thread in that one step", async () => {
     const { app, review } = setup()
     const created = await post(app, '/api/review/threads', { author: 'agent', text: 'rename?' })

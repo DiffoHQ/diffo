@@ -67,6 +67,15 @@ describe('LayeringOverview', () => {
     expect(onStartFiles).toHaveBeenCalled()
   })
 
+  it('bare: the bar alone, for a pull request whose Overview fills the pane under it', () => {
+    const onStartFiles = vi.fn()
+    render(<LayeringOverview files={FILES} state="outlining" onStartFiles={onStartFiles} bare />)
+    expect(document.querySelector('.lo-bar')!.textContent).toContain('Building the layers')
+    expect(document.querySelector('.lo-page')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Read the files meanwhile/ }))
+    expect(onStartFiles).toHaveBeenCalled()
+  })
+
   it('offers to turn auto layers off, only when it can', () => {
     const onTurnOff = vi.fn()
     const { unmount } = render(

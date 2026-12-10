@@ -245,6 +245,7 @@ that helps the read.
 | `--question '<json>'` | Ask the reviewer to decide something, as choices on a card under the comment. Same JSON and rules as on `reply`. For a decision the agent hit mid-change that is the reviewer's to make |
 | `--suggest-reply <one line>` | Offer the reviewer their answer as ghost text in the reply box, taken with Tab. Same rule as on `reply`: only when the comment proposes something and the call is theirs |
 | `--pr-comment <text>` | Pull requests only. The review comment the reviewer would leave the author about this, same rules as on `reply`. For a finding the agent can show, never a hunch |
+| `--brief` | Pull requests only. The comment is the pull request's brief: the two or three sentences that head the reviewer's Overview, sixty words of prose at most, on what the pull request is for and what is different once it merges. No file, no `--line`, and none of the other flags. One over the limit is refused, and posting it again replaces the text. See [The brief](/agents#the-brief) |
 
 Prints `{ "ok": true, "threadId": "t-1", "next_step": "…" }`.
 

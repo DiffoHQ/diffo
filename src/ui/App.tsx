@@ -869,6 +869,17 @@ function Review() {
   const commitSource = panel === 'layers' && layerSource === 'commits'
   const inLayers = layerMode && panel === 'layers' && !commitSource
   const paneLayerActive = inLayers ? activeLayer : undefined
+  // A pull request's Overview is what the reviewer reads while the layers are
+  // written: the brief lands there first. So on the Layers tab, with the ask
+  // out and nothing posted, the pane stands on the Overview under the
+  // layering bar, where a review of one's own change shows a skeleton.
+  const briefCover =
+    pr !== null &&
+    agentAttached &&
+    (layersRequest === 'queued' || layersRequest === 'outlining') &&
+    panel === 'layers' &&
+    !commitSource &&
+    !layerMode
   useEffect(() => {
     if (!layerMode || !viewedLoaded || foundLayer !== -1 || onOverview) return
     // Pin the derived start once, so a later mark cannot slide the reviewer on.
@@ -944,7 +955,7 @@ function Review() {
     () =>
       commitSource
         ? (activeCommitFiles ?? EMPTY_FILES)
-        : inLayers && onOverview
+        : (inLayers && onOverview) || briefCover
           ? []
           : paneLayerActive
             ? layerReadOrder(paneLayerActive, layerList)
@@ -954,6 +965,7 @@ function Review() {
       activeCommitFiles,
       inLayers,
       onOverview,
+      briefCover,
       paneLayerActive,
       layerList,
       filter.files,
@@ -2995,6 +3007,7 @@ function Review() {
                   cover: (
                     <LayeringOverview
                       files={data.files}
+                      bare={briefCover}
                       state={layersRequest === 'queued' ? 'queued' : 'outlining'}
                       onStartFiles={() => pickPanel('files')}
                       onAskAgain={() => requestLayers(standingAsk)}
@@ -3027,7 +3040,29 @@ function Review() {
             hasMore={visibleCount < paneOrder.length}
             onLoadMore={loadMoreFiles}
             layer={commitSource ? commitView : layerView}
-            overview={!inCommits && inLayers && onOverview}
+            overview={(!inCommits && inLayers && onOverview) || briefCover}
+            {...(pr
+              ? {
+                  prOverview: {
+                    // The brief is on its way while the agent reads the change
+                    // for it: between its open and its first poll, and while
+                    // it writes the layers the brief goes out ahead of.
+                    pending: agentAttached && (presenceReason === 'arriving' || layering),
+                    ...(inLayers && onOverview
+                      ? {
+                          start: {
+                            label: shownLayers.some((l) => l.kind === 'background')
+                              ? 'Read key changes'
+                              : 'Start reading',
+                            onRead: () => goLayer(startingLayer(shownLayers, viewed)),
+                            onFiles: () => pickPanel('files'),
+                            files: data.files.length,
+                          },
+                        }
+                      : {}),
+                  },
+                }
+              : {})}
             {...(phone && inLayers && onOverview
               ? {
                   outline: (
