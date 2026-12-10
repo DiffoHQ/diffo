@@ -1,20 +1,21 @@
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChangesetSpec } from '../shared/types.js'
 import { listCommitMessages } from './commits.js'
 import { DiffoDb } from './db.js'
 import { DeliveryQueue } from './delivery.js'
-import { createApp } from './index.js'
+import { createApp, startServer } from './index.js'
 import { buildCommitLayersPrompt } from './prompt.js'
 import { parseReview, ReviewStore } from './review.js'
 import { ChangesetStore } from './store.js'
 
-const cleanups: (() => void)[] = []
-afterEach(() => {
-  for (const fn of cleanups.splice(0)) fn()
+const cleanups: (() => void | Promise<void>)[] = []
+afterEach(async () => {
+  for (const fn of cleanups.splice(0)) await fn()
 })
 
 function git(dir: string, ...args: string[]): string {
@@ -466,5 +467,58 @@ describe('a post with only commits', () => {
       ],
     })
     expect(review.get().layersSuggested).toEqual({ reason: 'two ideas' })
+  })
+})
+
+function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const probe = createServer()
+    probe.listen({ port: 0, host: '127.0.0.1' }, () => {
+      const { port } = probe.address() as { port: number }
+      probe.close(() => resolve(port))
+    })
+  })
+}
+
+describe('the server’s commit reconcile pass', () => {
+  it('carries a commit’s layers to the new commit after an amend', async () => {
+    const { root, second } = featureRepo()
+    const dbDir = `${root}-db`
+    cleanups.push(() => rmSync(dbDir, { recursive: true, force: true }))
+    process.env.DIFFO_DB = join(dbDir, 'diffo.db')
+    cleanups.push(() => {
+      delete process.env.DIFFO_DB
+    })
+    const port = await freePort()
+    const started = startServer({
+      root,
+      port,
+      spec: SPEC,
+      clientDir: join(root, 'no-client'),
+    })
+    cleanups.push(async () => {
+      started.server.close()
+      await started.stopWatching()
+    })
+    const res = await fetch(`http://127.0.0.1:${port}/api/review/layers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        commits: [{ sha: second, layers: [{ title: 'Weekdays', files: ['weekday.ts'] }] }],
+      }),
+    })
+    expect(res.status).toBe(200)
+
+    writeFileSync(join(root, 'weekday.ts'), 'export const weekday = 2\n')
+    git(root, 'commit', '-qa', '--amend', '--no-edit')
+    const amended = git(root, 'rev-parse', 'HEAD').trim()
+    expect(amended).not.toBe(second)
+    await started.store.refresh()
+
+    await vi.waitFor(() => expect(started.review.get().commitLayers?.[amended]).toBeDefined(), {
+      timeout: 10_000,
+    })
+    expect(started.review.get().commitLayers?.[second]).toBeUndefined()
+    expect(started.review.get().commitLayers?.[amended]?.items[0]?.title).toBe('Weekdays')
   })
 })
