@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { posix, resolve } from 'node:path'
+import type { HunkAnchor } from '../shared/anchors.js'
 import { withoutArtifacts } from '../shared/artifacts.js'
 import { type LayerInput, parseLayersInput, parseSuggestReason } from '../shared/layers.js'
 import { type LayersPresetUse, parseLayersNote, parsePresetUse } from '../shared/presets.js'
@@ -45,7 +46,7 @@ import {
   type ThreadIntent,
   type ThreadState,
 } from '../shared/review.js'
-import type { ChangesetSpec } from '../shared/types.js'
+import { type ChangesetSpec, UNCOMMITTED } from '../shared/types.js'
 import { type DiffoDb, type ReviewScope, reviewerHubKey } from './db.js'
 import { getBranchName } from './git.js'
 
@@ -913,7 +914,7 @@ export class ReviewStore {
   reconcile(currentHunkIds: ReadonlySet<string>): void {
     let changed = false
     const threads = this.state.threads.map((thread) => {
-      if (thread.anchor.kind !== 'hunk') return thread
+      if (thread.anchor.kind !== 'hunk' || thread.anchor.commit !== undefined) return thread
       const exists = currentHunkIds.has(thread.anchor.hunkId)
       if (thread.state === 'sent' && !exists) {
         changed = true
@@ -940,11 +941,7 @@ export class ReviewStore {
    */
   reconcileCommits(listed: readonly CommitMessage[]): void {
     const shas = new Set(listed.map((c) => c.sha))
-    const byMessage = new Map<string, CommitMessage>()
-    for (const c of listed) {
-      const key = messageKey(c.subject, c.body)
-      if (!byMessage.has(key)) byMessage.set(key, c)
-    }
+    const byMessage = commitWithMessage(listed)
     let changed = false
     const threads = this.state.threads.map((thread) => {
       if (thread.anchor.kind !== 'commit') return thread
@@ -952,8 +949,8 @@ export class ReviewStore {
       const moved =
         shas.has(thread.anchor.sha) || !frozen
           ? undefined
-          : byMessage.get(messageKey(frozen.subject, frozen.body ?? ''))
-      const anchor = moved ? { ...thread.anchor, sha: moved.sha } : thread.anchor
+          : byMessage(frozen.subject, frozen.body ?? '')
+      const anchor = moved ? { ...thread.anchor, sha: moved } : thread.anchor
       const exists = shas.has(anchor.sha)
       // Unlike a hunk thread's, a commit thread's liveness is this flag alone
       // (`threadsInChangeset`), so it is set whatever the state: an addressed or
@@ -972,6 +969,125 @@ export class ReviewStore {
       if (anchor === thread.anchor && codeChanged === thread.codeChanged) return thread
       changed = true
       return { ...thread, anchor, codeChanged }
+    })
+    if (!changed) return
+    this.state = { ...this.state, threads }
+    this.commit()
+  }
+
+  staleLineCommits(listed: readonly CommitMessage[]): string[] {
+    const shas = new Set(listed.map((c) => c.sha))
+    const stale = new Set<string>()
+    for (const thread of this.state.threads) {
+      const anchor = thread.anchor
+      if (anchor.kind !== 'hunk') continue
+      for (const sha of [anchor.commit, anchor.fromCommit]) {
+        if (sha !== undefined && sha !== UNCOMMITTED && !shas.has(sha)) stale.add(sha)
+      }
+    }
+    return [...stale]
+  }
+
+  private lineCommitFollower(
+    listed: readonly CommitMessage[],
+    messages: ReadonlyMap<string, CommitMessage>,
+  ): (sha: string | undefined) => string | undefined {
+    const shas = new Set(listed.map((c) => c.sha))
+    const byMessage = commitWithMessage(listed)
+    const bySubject = new Map<string, string | null>()
+    for (const c of listed) {
+      const subject = c.subject.trim()
+      bySubject.set(subject, bySubject.has(subject) ? null : c.sha)
+    }
+    return (sha) => {
+      if (sha === undefined || shas.has(sha)) return sha
+      const message = messages.get(sha)
+      if (!message) return sha
+      return (
+        byMessage(message.subject, message.body) ?? bySubject.get(message.subject.trim()) ?? sha
+      )
+    }
+  }
+
+  lineCommitMoves(
+    listed: readonly CommitMessage[],
+    messages: ReadonlyMap<string, CommitMessage>,
+  ): { id: string; anchor: HunkAnchor; from: string; to: string }[] {
+    const follow = this.lineCommitFollower(listed, messages)
+    const moves: { id: string; anchor: HunkAnchor; from: string; to: string }[] = []
+    for (const thread of this.state.threads) {
+      const anchor = thread.anchor
+      if (anchor.kind !== 'hunk' || anchor.commit === undefined) continue
+      const to = follow(anchor.commit)
+      if (to !== undefined && to !== anchor.commit) {
+        moves.push({ id: thread.id, anchor, from: anchor.commit, to })
+      }
+    }
+    return moves
+  }
+
+  reconcileLineCommits(
+    listed: readonly CommitMessage[],
+    messages: ReadonlyMap<string, CommitMessage>,
+    followed: ReadonlyMap<string, FollowedLine>,
+    unsure: ReadonlySet<string> = new Set(),
+  ): void {
+    const follow = this.lineCommitFollower(listed, messages)
+    let changed = false
+    const threads = this.state.threads.map((thread) => {
+      const anchor = thread.anchor
+      if (anchor.kind !== 'hunk' || unsure.has(thread.id)) return thread
+      const to = follow(anchor.commit)
+      const line = to !== anchor.commit ? followed.get(`${thread.id}:${to}`) : undefined
+      const fromCommit = line
+        ? undefined
+        : anchor.commit !== undefined && to !== anchor.commit
+          ? to
+          : follow(anchor.fromCommit)
+      if (fromCommit === anchor.fromCommit && !line) return thread
+      changed = true
+      const { endLine: _endLine, fromCommit: _from, ...rest } = anchor
+      return {
+        ...thread,
+        anchor: {
+          ...(line
+            ? rest
+            : { ...rest, ...(anchor.endLine !== undefined ? { endLine: anchor.endLine } : {}) }),
+          ...(line ? { ...line, commit: to } : {}),
+          ...(fromCommit !== undefined ? { fromCommit } : {}),
+        },
+      }
+    })
+    if (!changed) return
+    this.state = { ...this.state, threads }
+    this.commit()
+  }
+
+  reconcileCommitHunks(
+    listed: readonly CommitMessage[],
+    unsure: ReadonlySet<string> = new Set(),
+  ): void {
+    const shas = new Set(listed.map((c) => c.sha))
+    let changed = false
+    const threads = this.state.threads.map((thread) => {
+      const anchor = thread.anchor
+      if (anchor.kind !== 'hunk' || anchor.commit === undefined || unsure.has(thread.id)) {
+        return thread
+      }
+      const exists = anchor.commit === UNCOMMITTED || shas.has(anchor.commit)
+      const codeChanged = !exists
+      if (thread.state === 'sent' && !exists) {
+        changed = true
+        return {
+          ...thread,
+          state: 'addressed' as const,
+          codeChanged,
+          updatedAt: new Date().toISOString(),
+        }
+      }
+      if ((thread.codeChanged ?? false) === codeChanged) return thread
+      changed = true
+      return { ...thread, codeChanged }
     })
     if (!changed) return
     this.state = { ...this.state, threads }
@@ -1459,8 +1575,15 @@ export function parseAnchor(value: unknown): Anchor | null {
         ? anchor.endLine
         : undefined
     const commit =
-      typeof anchor.commit === 'string' && /^[0-9a-f]{40}$/.test(anchor.commit)
+      typeof anchor.commit === 'string' &&
+      (anchor.commit === UNCOMMITTED || /^[0-9a-f]{40}$/.test(anchor.commit))
         ? anchor.commit
+        : undefined
+    if (anchor.commit !== undefined && commit === undefined) return null
+    const fromCommit =
+      typeof anchor.fromCommit === 'string' &&
+      (anchor.fromCommit === UNCOMMITTED || /^[0-9a-f]{40}$/.test(anchor.fromCommit))
+        ? anchor.fromCommit
         : undefined
     return {
       kind: 'hunk',
@@ -1470,6 +1593,7 @@ export function parseAnchor(value: unknown): Anchor | null {
       line: anchor.line,
       ...(endLine !== undefined ? { endLine } : {}),
       ...(commit !== undefined ? { commit } : {}),
+      ...(fromCommit !== undefined ? { fromCommit } : {}),
     }
   }
   if (anchor.kind === 'file') {
@@ -1508,6 +1632,12 @@ function normalizeAnchored(value: unknown): AnchoredLines | null {
   return { start: a.start, end: a.end, text: a.text }
 }
 
+export interface FollowedLine {
+  hunkId: string
+  line: number
+  endLine?: number
+}
+
 /** A listed commit, as `reconcileCommits` matches threads against it. */
 export interface CommitMessage {
   sha: string
@@ -1515,7 +1645,18 @@ export interface CommitMessage {
   body: string
 }
 
-const messageKey = (subject: string, body: string): string => `${subject}\n\n${body}`
+const messageKey = (subject: string, body: string): string => `${subject.trim()}\n\n${body.trim()}`
+
+function commitWithMessage(
+  listed: readonly CommitMessage[],
+): (subject: string, body: string) => string | undefined {
+  const bySha = new Map<string, string | null>()
+  for (const c of listed) {
+    const key = messageKey(c.subject, c.body)
+    bySha.set(key, bySha.has(key) ? null : c.sha)
+  }
+  return (subject, body) => bySha.get(messageKey(subject, body)) ?? undefined
+}
 
 /** Dropped when malformed — the thread keeps its anchor's subject regardless. */
 function normalizeAnchoredCommit(value: unknown): AnchoredCommit | null {

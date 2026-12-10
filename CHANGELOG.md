@@ -7,7 +7,27 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Comments stay in their commit.** In the Commits view, a comment on a line
+  shows only in the commit that changed that line, and a comment made while
+  reading a commit stays in that commit. Before, a comment showed in every
+  commit that touched its file. After a rebase or an amend, a comment on a
+  commit's line follows the commit, the way a pull request's comments follow
+  its diff: its line is moved through `git diff` from the old commit to the
+  new one. When its lines themselves changed, it stays outdated on its file,
+  in the new commit only; if the new commit no longer changes that file, it
+  reads on the Files tab. The commit is found by its message, or by its subject alone when
+  only the body changed and no other commit has that subject.
+
+### Changed
+
+- **A comment on a commit message matches the message trimmed.** After a
+  rebase or an amend, a comment on a commit's message follows the commit whose
+  message is the same with its outer whitespace trimmed; before, a trailing
+  newline or space was enough to lose it. When two commits on the branch have
+  that message, the comment no longer moves to the first of them: it stays
+  where it is, among the comments the changeset left behind.
 
 ## [0.40.0] — 2026-12-10
 
