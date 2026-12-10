@@ -123,7 +123,8 @@ describe('CommitRail', () => {
       commitLayersRequest: { sha: 'bbbbbbb2', request: 'outlining' },
     })
     const rows = [...container.querySelectorAll('.row-commit')]
-    expect(rows[1]!.querySelector('.row-layering')?.textContent).toBe('Layering…')
+    const status = rows[1]!.querySelector('.row-layering')
+    expect(status?.textContent).toBe('Layering…')
     expect(screen.queryByLabelText('Layer this commit: Resolve weekdays')).toBeNull()
     expect(screen.getByLabelText('Layer this commit: Parse the date')).toBeTruthy()
     rerender(
@@ -137,9 +138,12 @@ describe('CommitRail', () => {
         commitLayersRequest={{ sha: 'bbbbbbb2', request: 'stalled' }}
       />,
     )
-    expect(container.querySelector('.row-layering')).toBeNull()
+    expect(rows[1]!.querySelector('.row-layering')).toBe(status)
+    expect(status?.textContent).toBe('')
     expect(
-      screen.getByLabelText('Layer this commit: Resolve weekdays').getAttribute('data-tip'),
+      screen
+        .getByLabelText('No layers came back, ask again: Resolve weekdays')
+        .getAttribute('data-tip'),
     ).toBe('No layers came back · ask again')
   })
 

@@ -157,31 +157,34 @@ function CommitRow({
         </span>
       </button>
       <span className="row-right">
-        {layering === 'queued' || layering === 'outlining' ? (
-          <span className="row-layering" aria-live="polite">
-            {layering === 'outlining' ? 'Layering…' : 'Asked'}
-          </span>
-        ) : (
-          onLayer && (
-            <button
-              type="button"
-              className="row-act"
-              aria-label={`${layered ? 'Layer again' : 'Layer this commit'}: ${commit.subject}`}
-              data-tip={
-                layering === 'stalled'
-                  ? 'No layers came back · ask again'
-                  : layered
-                    ? 'Layer this commit again'
-                    : 'Layer this commit'
-              }
-              onClick={(e) => {
-                e.stopPropagation()
-                onLayer()
-              }}
-            >
-              <Icon name="sparkle" size="sm" />
-            </button>
-          )
+        <span className="row-layering" aria-live="polite">
+          {layering === 'outlining' ? 'Layering…' : layering === 'queued' ? 'Asked' : ''}
+        </span>
+        {layering !== 'queued' && layering !== 'outlining' && onLayer && (
+          <button
+            type="button"
+            className="row-act"
+            aria-label={`${
+              layering === 'stalled'
+                ? 'No layers came back, ask again'
+                : layered
+                  ? 'Layer again'
+                  : 'Layer this commit'
+            }: ${commit.subject}`}
+            data-tip={
+              layering === 'stalled'
+                ? 'No layers came back · ask again'
+                : layered
+                  ? 'Layer this commit again'
+                  : 'Layer this commit'
+            }
+            onClick={(e) => {
+              e.stopPropagation()
+              onLayer()
+            }}
+          >
+            <Icon name="sparkle" size="sm" />
+          </button>
         )}
         {threadCount > 0 && (
           <span className="row-count" title={plural(threadCount, 'thread')}>

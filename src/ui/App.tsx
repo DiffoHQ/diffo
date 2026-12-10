@@ -1165,6 +1165,8 @@ function Review() {
   // Outline, or refresh: the click rides the delivery queue to the agent's
   // next poll, and the presence stream carries "outlining" back. Nothing to
   // await here — the SSE event is what changes the screen.
+  const commitAsking =
+    commitLayersRequest?.request === 'queued' || commitLayersRequest?.request === 'outlining'
   const layerCommit = useCallback((sha: string) => {
     void reviewApi.requestCommitLayers(sha).catch(() => {})
   }, [])
@@ -2854,6 +2856,7 @@ function Review() {
             suggestion:
               !layerMode &&
               layersRequest === null &&
+              !commitAsking &&
               review?.layersSuggested &&
               !review.layersSuggested.answered
                 ? {
@@ -2975,7 +2978,7 @@ function Review() {
                     layersBySha={commitLayersBySha}
                     commitLayersRequest={commitLayersRequest}
                     onLayerCommit={
-                      layersRequest === 'queued' || layersRequest === 'outlining'
+                      layersRequest === 'queued' || layersRequest === 'outlining' || commitAsking
                         ? undefined
                         : layerCommit
                     }
@@ -3007,7 +3010,9 @@ function Review() {
                       revealFile(path)
                       setComposeFilePath(path)
                     }}
-                    onRefresh={agentAttached ? () => requestLayers(standingAsk) : undefined}
+                    onRefresh={
+                      agentAttached && !commitAsking ? () => requestLayers(standingAsk) : undefined
+                    }
                     onRemove={() => void reviewApi.removeLayers().catch(() => {})}
                     request={agentAttached ? layersRequest : null}
                     draft={review?.layers?.draft === true}
@@ -3015,7 +3020,7 @@ function Review() {
                     presets={layerPresets}
                     note={layersNote}
                     sharedBy={review?.layers?.shared?.by}
-                    onAsk={agentAttached ? requestLayers : undefined}
+                    onAsk={agentAttached && !commitAsking ? requestLayers : undefined}
                     onOpenPresets={() => openSettings('presets')}
                     source={layerSwitch}
                   />
@@ -3026,7 +3031,9 @@ function Review() {
                       presetsPref.loaded && layersAtOpen(presetsPref.settings) === 'request'
                     }
                     {...(layersSkipped !== undefined ? { skipped: layersSkipped } : {})}
-                    onOutline={(ask) => requestLayers(ask)}
+                    {...(commitAsking
+                      ? {}
+                      : { onOutline: (ask?: LayersAskInput) => requestLayers(ask) })}
                     onInvite={() => setInviteOpen(true)}
                     presets={layerPresets}
                     defaultPreset={presetDefault(presetsPref.settings)}
