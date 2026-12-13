@@ -364,7 +364,7 @@ export function CommitRail({
                     ? commitLayersRequest.request
                     : undefined
                 }
-                layered={(layers?.length ?? 0) > 0}
+                layered={layeredShas.has(commit.sha)}
                 onLayer={
                   onLayerCommit && files && files.length > 0 && !stalledShas?.includes(commit.sha)
                     ? () => onLayerCommit(commit.sha)

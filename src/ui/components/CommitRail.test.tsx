@@ -192,6 +192,13 @@ describe('CommitRail', () => {
     expect(screen.queryByLabelText(/Layer all/)).toBeNull()
   })
 
+  it('offers Layer again on a row the server has layers for, as the head counts it', () => {
+    rail({ onLayerCommit: vi.fn(), onLayerAll: vi.fn(), layeredShas: new Set(['aaaaaaa1']) })
+    expect(screen.getByLabelText('Layer again: Parse the date')).toBeTruthy()
+    expect(screen.getByLabelText('Layer this commit: Resolve weekdays')).toBeTruthy()
+    expect(screen.getByLabelText('Layer all 2 commits without layers')).toBeTruthy()
+  })
+
   it('does not count a commit with no files', () => {
     rail({
       onLayerAll: vi.fn(),
@@ -228,7 +235,7 @@ describe('CommitRail', () => {
     expect(onLayerAll).toHaveBeenCalledWith(['bbbbbbb2', UNCOMMITTED])
     expect(screen.queryByLabelText('No layers came back, ask again: Resolve weekdays')).toBeNull()
     expect(screen.queryByLabelText('Layer this commit: Resolve weekdays')).toBeNull()
-    expect(screen.getByLabelText('Layer this commit: Parse the date')).toBeTruthy()
+    expect(screen.getByLabelText('Layer again: Parse the date')).toBeTruthy()
   })
 
   it('keeps the head button as Layer all when an ask for one commit stalled', () => {

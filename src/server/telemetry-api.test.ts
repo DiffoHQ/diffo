@@ -613,5 +613,18 @@ describe('layers_requested from the request route', () => {
       event: 'layers_requested',
       properties: { preset: 'commits', commits: 2, refresh: false, suggested: false, note: false },
     })
+    const asked = queue.commitLayersRequest()!.shas
+    queue.dropLayers()
+    const again = await app.request('/api/review/layers/commit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shas: asked }),
+    })
+    expect(again.status).toBe(200)
+    await telemetry.flush()
+    expect(events.at(-1)).toMatchObject({
+      event: 'layers_requested',
+      properties: { preset: 'commits', commits: 2, refresh: true },
+    })
   })
 })

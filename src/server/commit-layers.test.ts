@@ -326,7 +326,10 @@ describe('layering one commit', () => {
     const other = await post(app, {
       commits: [{ sha: second, layers: [{ title: 'Days', files: ['weekday.ts'] }] }],
     })
-    expect(((await other.json()) as { note?: string }).note).toBeUndefined()
+    expect(await other.json()).toMatchObject({
+      commitsOwed: [first],
+      note: expect.stringContaining(first),
+    })
     expect(queue.commitLayersRequest()).toEqual({ shas: [first], request: 'outlining' })
     await post(app, {
       draft: true,
@@ -523,8 +526,26 @@ describe('layering all commits', () => {
     const none = await again([second])
     expect(none.status).toBe(400)
     expect(await none.json()).toEqual({
-      error: "none of these commits is still one of this changeset's commits",
+      error: "none of these commits is still one of this changeset's commits without layers",
     })
+  })
+
+  it('does not ask again for a commit that has its layers by now', async () => {
+    const { app, queue, first, second } = setup()
+    await post(app, {
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    })
+    const again = (shas: string[]) =>
+      app.request('/api/review/layers/commit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ shas }),
+      })
+    expect((await again([first])).status).toBe(400)
+    expect((await again([first, second])).status).toBe(200)
+    expect(queue.commitLayersRequest()?.shas).toEqual([second])
   })
 
   it('leaves out a commit with no files', async () => {
@@ -587,13 +608,14 @@ describe('layering all commits', () => {
     const { app, queue, first, second } = setup()
     await layerAll(app)
     await poll(app)
-    await post(app, {
+    const res = await post(app, {
       draft: true,
       commits: [
         { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
         { sha: second, layers: [{ title: 'Weekdays', files: ['weekday.ts'] }] },
       ],
     })
+    expect(await res.json()).toMatchObject({ commitsOwed: [first, second] })
     expect(queue.commitLayersRequest()).toEqual({ shas: [first, second], request: 'outlining' })
   })
 
@@ -621,7 +643,62 @@ describe('layering all commits', () => {
     expect(queue.commitLayersRequest()).toEqual({ shas: [first, second], request: 'outlining' })
   })
 
-  it('leaves a newer ask alone when its own ask was replaced while it read the branch', async () => {
+  it('ends the ask when two posts at once cover its commits between them', async () => {
+    const { app, queue, first, second } = setup()
+    await layerAll(app)
+    await poll(app)
+    const [a, b] = await Promise.all([
+      post(app, {
+        commits: [
+          { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+        ],
+      }),
+      post(app, {
+        commits: [{ sha: second, layers: [{ title: 'Weekdays', files: ['weekday.ts'] }] }],
+      }),
+    ])
+    const acks = [await a.json(), await b.json()] as { commitsOwed?: string[] }[]
+    expect(acks.filter((ack) => ack.commitsOwed !== undefined)).toHaveLength(1)
+    expect(queue.commitLayersRequest()).toBeNull()
+    expect(queue.peekLayersAsk()).toBeNull()
+  })
+
+  it('narrows the ask a parallel post already narrowed', async () => {
+    const { app, queue, root, first, second } = setup()
+    writeFileSync(join(root, 'format.ts'), 'export const format = 1\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-qm', 'Format')
+    const third = git(root, 'rev-parse', 'HEAD').trim()
+    await layerAll(app)
+    await poll(app)
+    await Promise.all([
+      post(app, {
+        commits: [
+          { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+        ],
+      }),
+      post(app, {
+        commits: [{ sha: second, layers: [{ title: 'Weekdays', files: ['weekday.ts'] }] }],
+      }),
+    ])
+    expect(queue.commitLayersRequest()).toEqual({ shas: [third], request: 'outlining' })
+  })
+
+  it('tells a post that answers none of the asked commits which ones are owed', async () => {
+    const { app, queue, first, second } = setup()
+    const parser = {
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    }
+    await post(app, parser)
+    await layerAll(app)
+    await poll(app)
+    expect(await (await post(app, parser)).json()).toMatchObject({ commitsOwed: [second] })
+    expect(queue.commitLayersRequest()).toEqual({ shas: [second], request: 'outlining' })
+  })
+
+  it('owes the newer ask’s commits when its own ask was replaced while it read the branch', async () => {
     const { app, queue, first, second } = setup()
     await layerAll(app)
     await poll(app)
@@ -644,7 +721,7 @@ describe('layering all commits', () => {
       ],
     })
     expect(swapped).toBe(true)
-    expect(await res.json()).not.toHaveProperty('commitsOwed')
+    expect(await res.json()).toMatchObject({ commitsOwed: [second] })
     expect(queue.commitLayersRequest()).toEqual({ shas: [second], request: 'outlining' })
     expect(queue.peekLayersAsk()).toEqual({ kind: 'commit', shas: [second] })
   })

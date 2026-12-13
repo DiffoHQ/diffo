@@ -1280,20 +1280,26 @@ export function createApp(
         : ((draft ? queue?.peekLayersAsk() : queue?.takeLayersAsk()) ?? null)
     // A commits ask is answered once every asked commit still on the branch
     // has its layers; a post that leaves some out keeps the ask on them.
+    // Another post or a poll may narrow the ask while the branch is read, so
+    // what is owed comes from the ask as it stands after that.
     let commitsOwed: string[] = []
     let answered = answersCommit
     if (commitAsk && answersCommit && !draft) {
       const listed = await listCommits(ctx.root, ctx.spec).catch(() => null)
       const onBranch = listed ? new Set(listed.commits.map((c) => c.sha)) : null
-      if (queue?.peekLayersAsk() !== commitAsk) {
+      const current = queue?.peekLayersAsk() ?? null
+      if (current?.kind !== 'commit') {
         answered = false
       } else {
-        commitsOwed = commitAsk.shas.filter(
+        commitsOwed = current.shas.filter(
           (sha) => !postedShas.has(sha) && (onBranch === null || onBranch.has(sha)),
         )
         if (commitsOwed.length === 0) queue?.takeLayersAsk()
-        else queue?.narrowCommitAsk(commitAsk, commitsOwed)
+        else queue?.narrowCommitAsk(current, commitsOwed)
       }
+    } else {
+      const current = queue?.peekLayersAsk() ?? null
+      if (current?.kind === 'commit') commitsOwed = current.shas
     }
     const stepsOwed = !stepsPosted && standing !== null && commitAsk === null
     const prior = review.get().layers
@@ -1543,15 +1549,16 @@ export function createApp(
     if (all) {
       const listed = await listCommits(ctx.root, ctx.spec).catch(() => null)
       shas = (listed?.commits ?? [])
-        .filter((commit) =>
-          again ? again.includes(commit.sha) : commit.stats.files > 0 && !layered(commit.sha),
+        .filter(
+          (commit) =>
+            (again ? again.includes(commit.sha) : commit.stats.files > 0) && !layered(commit.sha),
         )
         .map((commit) => commit.sha)
       if (shas.length === 0) {
         return c.json(
           {
             error: again
-              ? "none of these commits is still one of this changeset's commits"
+              ? "none of these commits is still one of this changeset's commits without layers"
               : 'every commit has its layers',
           },
           400,
@@ -1571,7 +1578,7 @@ export function createApp(
     ctx.telemetry?.layersRequested({
       kind: reviewKind(),
       suggested: false,
-      refresh: !all && layered(sha),
+      refresh: again !== null || (!all && layered(sha)),
       preset: all ? 'commits' : 'commit',
       note: false,
       ...(all ? { commits: shas.length } : {}),
