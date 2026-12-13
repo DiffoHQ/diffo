@@ -39,6 +39,7 @@ import {
   CHECKOUT_ROOT,
   CLI_COMMANDS,
   commitLayersIncompleteStep,
+  commitLayersOwedStep,
   doctrineFor,
   guideInherit,
   guideNudge,
@@ -1261,14 +1262,23 @@ if (command.kind === 'layers') {
     layers,
     uncovered = [],
     commits = [],
+    commitsOwed = [],
     note,
   } = body as {
     layers?: Layers
     uncovered?: UncoveredRef[]
     commits?: { sha: string; layers: number; uncovered: UncoveredRef[] }[]
+    commitsOwed?: string[]
     note?: string
   }
   const commitGaps = commits.some((c) => c.uncovered.length > 0)
+  const gapStep =
+    uncovered.length > 0
+      ? layersIncompleteStep(uncovered)
+      : commitGaps
+        ? commitLayersIncompleteStep(commits)
+        : null
+  const owedStep = commitsOwed.length > 0 ? commitLayersOwedStep(commitsOwed) : null
   console.log(
     JSON.stringify({
       ok: true,
@@ -1276,16 +1286,15 @@ if (command.kind === 'layers') {
       ...(commits.length > 0 ? { commits } : {}),
       ...art,
       ...(uncovered.length > 0 ? { uncovered } : {}),
+      ...(commitsOwed.length > 0 ? { commitsOwed } : {}),
       ...(note ? { note } : {}),
       ...(draft ? { draft: true } : {}),
       next_step: ackStep(
         draft
           ? ACK_NEXT_STEP.layersDraft
-          : uncovered.length > 0
-            ? layersIncompleteStep(uncovered)
-            : commitGaps
-              ? commitLayersIncompleteStep(commits)
-              : ACK_NEXT_STEP.layers,
+          : gapStep || owedStep
+            ? [gapStep, owedStep].filter((step) => step !== null).join(' ')
+            : ACK_NEXT_STEP.layers,
         await agentState(port),
       ),
     }),

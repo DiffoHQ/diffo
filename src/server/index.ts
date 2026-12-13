@@ -1332,7 +1332,7 @@ export function createApp(
       ...(commitsOwed.length > 0
         ? {
             commitsOwed,
-            note: `the reviewer asked for the layers of more commits: post the layers of ${commitsOwed.map((sha) => sha.slice(0, 7)).join(', ')} too`,
+            note: `the reviewer asked for the layers of more commits: post the layers of ${commitsOwed.join(', ')} too`,
           }
         : stepsOwed
           ? {

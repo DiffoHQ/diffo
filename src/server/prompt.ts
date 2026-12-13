@@ -494,6 +494,10 @@ export function commitLayersIncompleteStep(
   )
 }
 
+export function commitLayersOwedStep(owed: readonly string[]): string {
+  return `The reviewer asked for the layers of more commits, and the ask stands until each has them. Post the layers of ${owed.join(', ')} under "commits" with \`${CLI_COMMANDS.layers}\` next, before anything else.`
+}
+
 /** The refusal of an outline that claims a changed line in two layers. */
 export function layersSharedError(shared: readonly SharedLines[]): string {
   return `each changed line belongs to exactly one layer, and these are claimed by more than one: ${sharedLine(shared)}. A file or hunk listed without a highlight claims all of its changed lines; split it between the layers with highlights or path:from-to ranges, then re-post the whole list`
