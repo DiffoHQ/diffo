@@ -233,6 +233,7 @@ export function CommitRail({
   commitLayersRequest = null,
   onLayerCommit,
   onLayerAll,
+  layeredShas = new Set(),
   source,
   ...tree
 }: {
@@ -259,7 +260,9 @@ export function CommitRail({
   onLayerCommit?: (sha: string) => void
   /** Asks the agent, in one ask, for the layers of every commit that has none;
    * absent while it cannot be asked. */
-  onLayerAll?: () => void
+  onLayerAll?: (shas?: readonly string[]) => void
+  /** The commits with posted layers, as the server counts them: no diff needed. */
+  layeredShas?: ReadonlySet<string>
   /** The Steps / Commits switch, at the start of the head row. */
   source?: ReactNode
 } & Omit<FileTreeProps, 'files' | 'notes' | 'forceOpen' | 'viewed' | 'threads'>) {
@@ -279,10 +282,12 @@ export function CommitRail({
       messageThreads?.get(sha)?.length ?? 0,
     )
 
-  const unlayered = commits.filter((c) => (layersBySha?.get(c.sha)?.length ?? 0) === 0).length
-  const allStalled =
+  const unlayered = commits.filter((c) => c.stats.files > 0 && !layeredShas.has(c.sha)).length
+  const stalledShas =
     commitLayersRequest?.request === 'stalled' && commitLayersRequest.shas.length > 1
-  const layerAll = onLayerAll !== undefined && unlayered >= 2
+      ? commitLayersRequest.shas
+      : null
+  const layerAll = onLayerAll !== undefined && (stalledShas !== null || unlayered >= 2)
   const head =
     source || layerAll ? (
       <div className="lr-head">
@@ -293,19 +298,19 @@ export function CommitRail({
               type="button"
               className="btn btn-ghost btn-sm lr-layer-all"
               aria-label={
-                allStalled
-                  ? 'No layers came back, ask again: layer all commits'
+                stalledShas
+                  ? `No layers came back, ask again for ${stalledShas.length} commits`
                   : `Layer all ${unlayered} commits without layers`
               }
               data-tip={
-                allStalled
+                stalledShas
                   ? 'No layers came back · ask again'
                   : 'Ask the agent for the layers of every commit that has none'
               }
-              onClick={onLayerAll}
+              onClick={() => (stalledShas ? onLayerAll(stalledShas) : onLayerAll())}
             >
               <Icon name="sparkle" size="sm" />
-              {allStalled ? 'Ask again' : 'Layer all'}
+              {stalledShas ? 'Ask again' : 'Layer all'}
             </button>
           )}
         </div>
@@ -361,7 +366,7 @@ export function CommitRail({
                 }
                 layered={(layers?.length ?? 0) > 0}
                 onLayer={
-                  onLayerCommit && files && files.length > 0
+                  onLayerCommit && files && files.length > 0 && !stalledShas?.includes(commit.sha)
                     ? () => onLayerCommit(commit.sha)
                     : undefined
                 }

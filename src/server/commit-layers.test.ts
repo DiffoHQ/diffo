@@ -504,6 +504,29 @@ describe('layering all commits', () => {
     expect(queue.commitLayersRequest()?.shas).toEqual([second])
   })
 
+  it('asks again for the commits a stalled ask owed, still on the branch', async () => {
+    const { app, queue, root, first, second } = setup()
+    const again = (shas: unknown) =>
+      app.request('/api/review/layers/commit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ shas }),
+      })
+    expect((await again(['nope'])).status).toBe(400)
+    expect((await again([])).status).toBe(400)
+    const gone = 'f'.repeat(40)
+    expect((await again([second, gone])).status).toBe(200)
+    expect(queue.commitLayersRequest()?.shas).toEqual([second])
+    queue.takeLayersAsk()
+    queue.dropLayers()
+    git(root, 'reset', '-q', '--hard', first)
+    const none = await again([second])
+    expect(none.status).toBe(400)
+    expect(await none.json()).toEqual({
+      error: "none of these commits is still one of this changeset's commits",
+    })
+  })
+
   it('leaves out a commit with no files', async () => {
     const { app, queue, root, first, second } = setup()
     git(root, 'commit', '-q', '--allow-empty', '-m', 'Nothing')

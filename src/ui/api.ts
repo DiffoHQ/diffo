@@ -373,8 +373,10 @@ export const reviewApi = {
     post<{ ok: boolean }>('/api/review/layers/request', ask),
   /** Layer one commit, for the Commits view: rides to the agent's next poll. */
   requestCommitLayers: (sha: string) => post<{ ok: boolean }>('/api/review/layers/commit', { sha }),
-  /** One ask for the layers of every commit that has none yet. */
-  requestAllCommitLayers: () => post<{ ok: boolean }>('/api/review/layers/commit', { all: true }),
+  /** One ask for the layers of every commit that has none yet, or of the
+   * commits a stalled ask still owed. */
+  requestAllCommitLayers: (shas?: readonly string[]) =>
+    post<{ ok: boolean }>('/api/review/layers/commit', shas ? { shas } : { all: true }),
   /** Take the outline away: the Layers tab returns to its empty state. */
   removeLayers: () => del<{ removed: boolean }>('/api/review/layers'),
   dismissLanded: () => del<{ ok: boolean }>('/api/review/landed'),

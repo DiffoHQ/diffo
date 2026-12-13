@@ -1516,11 +1516,19 @@ export function createApp(
   // ask are on their way: the agent answers one layers ask at a time.
   app.post('/api/review/layers/commit', async (c) => {
     if (!review || !queue) return c.json({ error: 'review unavailable' }, 503)
-    const body = (await c.req.json().catch(() => null)) as { sha?: unknown; all?: unknown } | null
-    const all = body?.all === true
+    const body = (await c.req.json().catch(() => null)) as {
+      sha?: unknown
+      shas?: unknown
+      all?: unknown
+    } | null
+    const again: unknown[] | null = Array.isArray(body?.shas) ? body.shas : null
+    const all = body?.all === true || again !== null
     const sha = typeof body?.sha === 'string' ? body.sha : ''
     if (!all && sha !== UNCOMMITTED && !/^[0-9a-f]{40}$/.test(sha)) {
-      return c.json({ error: 'a "sha" names the commit to layer, or "all": true' }, 400)
+      return c.json(
+        { error: 'a "sha" names the commit to layer, "shas" the commits, or "all": true' },
+        400,
+      )
     }
     const request = queue.layersRequest()
     if (request === 'queued' || request === 'outlining' || queue.commitAskStanding()) {
@@ -1535,9 +1543,20 @@ export function createApp(
     if (all) {
       const listed = await listCommits(ctx.root, ctx.spec).catch(() => null)
       shas = (listed?.commits ?? [])
-        .filter((commit) => commit.stats.files > 0 && !layered(commit.sha))
+        .filter((commit) =>
+          again ? again.includes(commit.sha) : commit.stats.files > 0 && !layered(commit.sha),
+        )
         .map((commit) => commit.sha)
-      if (shas.length === 0) return c.json({ error: 'every commit has its layers' }, 400)
+      if (shas.length === 0) {
+        return c.json(
+          {
+            error: again
+              ? "none of these commits is still one of this changeset's commits"
+              : 'every commit has its layers',
+          },
+          400,
+        )
+      }
     } else {
       const commit = await getCommitChangeset(ctx.root, ctx.spec, sha).catch(() => null)
       if (!commit) {

@@ -170,8 +170,12 @@ describe('CommitRail', () => {
     expect(onLayerAll).toHaveBeenCalledTimes(1)
   })
 
-  it('counts only the commits without layers, and hides the button under two of them', () => {
-    const { rerender } = rail({ onLayerAll: vi.fn(), layersBySha: parserLayers() })
+  it('counts the commits the server has no layers for, before their diffs load, and hides the button under two of them', () => {
+    const { rerender } = rail({
+      onLayerAll: vi.fn(),
+      filesBySha: new Map(),
+      layeredShas: new Set(['aaaaaaa1']),
+    })
     expect(screen.getByLabelText('Layer all 2 commits without layers')).toBeTruthy()
     rerender(
       <CommitRail
@@ -182,9 +186,21 @@ describe('CommitRail', () => {
         viewed={new Set()}
         onLayerAll={vi.fn()}
         layersBySha={parserLayers()}
+        layeredShas={new Set(['aaaaaaa1'])}
       />,
     )
     expect(screen.queryByLabelText(/Layer all/)).toBeNull()
+  })
+
+  it('does not count a commit with no files', () => {
+    rail({
+      onLayerAll: vi.fn(),
+      commits: [
+        ...COMMITS.slice(0, 2),
+        commit('ccccccc3', 'Nothing', { stats: { files: 0, additions: 0, deletions: 0 } }),
+      ],
+    })
+    expect(screen.getByLabelText('Layer all 2 commits without layers')).toBeTruthy()
   })
 
   it('hides the button while an ask stands, and shows the ask on each asked row', () => {
@@ -198,16 +214,21 @@ describe('CommitRail', () => {
     expect(status).toEqual(['Asked', 'Asked', ''])
   })
 
-  it('offers to ask again from the head when a Layer all ask stalled', () => {
+  it('asks again from the head for the commits a stalled Layer all ask owed, and not from their rows', () => {
     const onLayerAll = vi.fn()
     rail({
       onLayerAll,
-      commitLayersRequest: { shas: ['aaaaaaa1', 'bbbbbbb2'], request: 'stalled' },
+      onLayerCommit: vi.fn(),
+      layeredShas: new Set(['aaaaaaa1', UNCOMMITTED]),
+      commitLayersRequest: { shas: ['bbbbbbb2', UNCOMMITTED], request: 'stalled' },
     })
-    const button = screen.getByLabelText('No layers came back, ask again: layer all commits')
+    const button = screen.getByLabelText('No layers came back, ask again for 2 commits')
     expect(button.textContent).toBe('Ask again')
     fireEvent.click(button)
-    expect(onLayerAll).toHaveBeenCalled()
+    expect(onLayerAll).toHaveBeenCalledWith(['bbbbbbb2', UNCOMMITTED])
+    expect(screen.queryByLabelText('No layers came back, ask again: Resolve weekdays')).toBeNull()
+    expect(screen.queryByLabelText('Layer this commit: Resolve weekdays')).toBeNull()
+    expect(screen.getByLabelText('Layer this commit: Parse the date')).toBeTruthy()
   })
 
   it('keeps the head button as Layer all when an ask for one commit stalled', () => {

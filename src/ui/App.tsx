@@ -1171,9 +1171,18 @@ function Review() {
   const layerCommit = useCallback((sha: string) => {
     void reviewApi.requestCommitLayers(sha).catch(() => {})
   }, [])
-  const layerAllCommits = useCallback(() => {
-    void reviewApi.requestAllCommitLayers().catch(() => {})
+  const layerAllCommits = useCallback((shas?: readonly string[]) => {
+    void reviewApi.requestAllCommitLayers(shas).catch(() => {})
   }, [])
+  const layeredShas = useMemo(
+    () =>
+      new Set(
+        Object.entries(review?.commitLayers ?? {})
+          .filter(([, set]) => set.items.length > 0)
+          .map(([sha]) => sha),
+      ),
+    [review?.commitLayers],
+  )
   const requestLayers = useCallback((ask: LayersAskInput = {}) => {
     void reviewApi.requestLayers(ask).catch(() => {})
   }, [])
@@ -2981,6 +2990,7 @@ function Review() {
                     onMarkCommitFiles={markCommitFiles}
                     onClearCommitFiles={clearCommitFiles}
                     layersBySha={commitLayersBySha}
+                    layeredShas={layeredShas}
                     commitLayersRequest={commitLayersRequest}
                     onLayerCommit={
                       layersRequest === 'queued' || layersRequest === 'outlining' || commitAsking

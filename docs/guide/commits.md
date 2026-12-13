@@ -30,7 +30,9 @@ commit's own diff, and the row reads *Layering…* until the layers come.
 layers of every commit that has none yet and changes a file; a commit with layers keeps them, and
 **Layer this commit** on its row asks again for that one. The button shows
 when two or more commits have no layers. While a commits ask or the steps ask
-is on its way, the other buttons are hidden. Each
+is on its way, the other buttons are hidden. If no layers come back for a
+**Layer all** ask, the button reads **Ask again** and asks for the commits
+that ask still needed; their rows wait for it. Each
 commit with layers lists them under its
 row, with the same files, lines and marks as a step, and the pane reads one of
 them at a time, its files in the layer's order.
