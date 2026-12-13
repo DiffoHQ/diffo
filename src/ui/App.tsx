@@ -336,7 +336,7 @@ function useLiveUpdates(): {
           answered?: string[]
           layers?: unknown
           layersFromOpen?: unknown
-          commitLayers?: { sha?: unknown; request?: unknown } | null
+          commitLayers?: { shas?: unknown; request?: unknown } | null
         }
         const { state } = detail
         if (state === 'waiting' || state === 'listening' || state === 'working') {
@@ -352,11 +352,12 @@ function useLiveUpdates(): {
           const asked = detail.commitLayers
           setCommitLayersRequest(
             asked &&
-              typeof asked.sha === 'string' &&
+              Array.isArray(asked.shas) &&
+              asked.shas.every((sha) => typeof sha === 'string') &&
               (asked.request === 'queued' ||
                 asked.request === 'outlining' ||
                 asked.request === 'stalled')
-              ? { sha: asked.sha, request: asked.request }
+              ? { shas: asked.shas as string[], request: asked.request }
               : null,
           )
           if (detail.reason) setReason(detail.reason)
@@ -1169,6 +1170,9 @@ function Review() {
     commitLayersRequest?.request === 'queued' || commitLayersRequest?.request === 'outlining'
   const layerCommit = useCallback((sha: string) => {
     void reviewApi.requestCommitLayers(sha).catch(() => {})
+  }, [])
+  const layerAllCommits = useCallback(() => {
+    void reviewApi.requestAllCommitLayers().catch(() => {})
   }, [])
   const requestLayers = useCallback((ask: LayersAskInput = {}) => {
     void reviewApi.requestLayers(ask).catch(() => {})
@@ -2956,9 +2960,10 @@ function Review() {
             }
             layers={
               <>
-                {/* With layers up, the switch rides in their head row; on its
-                    own it is the one row above the commits or the offer. */}
-                {layerSwitch && !(layerSource === 'steps' && layerMode) && layerSwitch}
+                {/* With layers up, the switch rides in their head row, and in
+                    the commits' head row; on its own it is the row above the
+                    offer. */}
+                {layerSwitch && layerSource === 'steps' && !layerMode && layerSwitch}
                 {layerSource === 'commits' ? (
                   <CommitRail
                     commits={commitList}
@@ -2982,6 +2987,12 @@ function Review() {
                         ? undefined
                         : layerCommit
                     }
+                    onLayerAll={
+                      layersRequest === 'queued' || layersRequest === 'outlining' || commitAsking
+                        ? undefined
+                        : layerAllCommits
+                    }
+                    source={layerSwitch}
                     activeLayerKey={activeCommitLayer ? layerKey(activeCommitLayer) : null}
                     onPickLayer={goCommit}
                     onToggleLayerFileViewed={toggleCommitLayerFile}

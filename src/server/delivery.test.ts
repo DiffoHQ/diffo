@@ -1194,12 +1194,27 @@ describe('DeliveryQueue — the layers request', () => {
 
   it('keeps an ask parked while a poll was still delivering the one before it', () => {
     const q = new DeliveryQueue()
-    q.enqueueLayers({ kind: 'commit', sha: 'a'.repeat(40) })
+    q.enqueueLayers({ kind: 'commit', shas: ['a'.repeat(40)] })
     const snapshot = q.take()!
-    q.enqueueLayers({ kind: 'commit', sha: 'b'.repeat(40) })
+    q.enqueueLayers({ kind: 'commit', shas: ['b'.repeat(40)] })
     q.confirm(snapshot, [])
-    expect(q.peekLayersAsk()).toEqual({ kind: 'commit', sha: 'a'.repeat(40) })
-    expect(q.take()).toMatchObject({ kind: 'layers', ask: { sha: 'b'.repeat(40) } })
+    expect(q.peekLayersAsk()).toEqual({ kind: 'commit', shas: ['a'.repeat(40)] })
+    expect(q.take()).toMatchObject({ kind: 'layers', ask: { shas: ['b'.repeat(40)] } })
+    q.end()
+  })
+
+  it('narrows a commits ask in the agent’s hands, and no other ask', () => {
+    const q = new DeliveryQueue()
+    q.enqueueLayers({ kind: 'commit', shas: ['a'.repeat(40), 'b'.repeat(40)] })
+    q.confirm(q.take()!, [])
+    q.narrowCommitAsk(['b'.repeat(40)])
+    expect(q.commitLayersRequest()).toEqual({ shas: ['b'.repeat(40)], request: 'outlining' })
+    q.takeLayersAsk()
+    q.layersPosted()
+    q.enqueueLayers()
+    q.confirm(q.take()!, [])
+    q.narrowCommitAsk(['b'.repeat(40)])
+    expect(q.peekLayersAsk()).toEqual({ kind: 'auto' })
     q.end()
   })
 

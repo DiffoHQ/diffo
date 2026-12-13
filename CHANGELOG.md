@@ -11,8 +11,10 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 - **Layers inside a commit.** On a branch with several commits, press
   **Layer this commit** on a row of the Commits view to ask the agent for the
-  layers of that one commit. The ask holds only that commit's own diff, and the
-  steps ask does not change. The layers post takes a `commits` list of
+  layers of that one commit, or **Layer all** in the head of the Commits view
+  to ask, in one ask, for the layers of every commit that has none. The ask
+  holds only each commit's own diff, and the steps ask does not change. While
+  a commits ask or the steps ask is on its way, the other is refused. The layers post takes a `commits` list of
   `{ sha, layers }`, each commit's layers claimed against its own diff. A
   commit with layers reads one layer at a time under its message, its layers
   listed under its row with the same files, lines and marks as a step; lines no

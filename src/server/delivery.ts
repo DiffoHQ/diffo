@@ -177,8 +177,9 @@ export type LayersAsk =
   | { kind: 'own'; note: string }
   /** Not a new split: place what is outside the layers into the ones there. */
   | { kind: 'add' }
-  /** The layers of one commit, for the Commits view; the steps stay as they are. */
-  | { kind: 'commit'; sha: string }
+  /** The layers of some commits, each on its own diff, for the Commits view;
+   * the steps stay as they are. */
+  | { kind: 'commit'; shas: string[] }
 
 /** An ask the open made, not the reviewer: the setting it came from. `auto`
  * lets the agent skip a change that reads fine without layers. */
@@ -484,17 +485,26 @@ export class DeliveryQueue {
     return this.standingAsk()?.kind === 'commit' ? null : this.requestState()
   }
 
-  /** An ask for one commit's layers is parked or in the agent's hands. */
+  /** An ask for commits' layers is parked or in the agent's hands. */
   commitAskStanding(): boolean {
     const request = this.commitLayersRequest()?.request
     return request === 'queued' || request === 'outlining'
   }
 
-  /** The commit a standing ask wants layered, and where that ask stands. */
-  commitLayersRequest(): { sha: string; request: Exclude<LayersRequest, null> } | null {
+  /** The commits a standing ask wants layered, and where that ask stands. */
+  commitLayersRequest(): { shas: string[]; request: Exclude<LayersRequest, null> } | null {
     const ask = this.standingAsk()
     const request = this.requestState()
-    return ask?.kind === 'commit' && request !== null ? { sha: ask.sha, request } : null
+    return ask?.kind === 'commit' && request !== null ? { shas: ask.shas, request } : null
+  }
+
+  /** A commits ask in the agent's hands now wants only these: the rest are
+   * posted, or left the branch. */
+  narrowCommitAsk(shas: string[]): void {
+    const bucket = this.buckets.get(this.scope)
+    if (bucket?.asked?.kind !== 'commit') return
+    bucket.asked = { kind: 'commit', shas }
+    this.notify()
   }
 
   private requestState(): LayersRequest {

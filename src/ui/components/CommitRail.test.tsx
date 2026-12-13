@@ -120,7 +120,7 @@ describe('CommitRail', () => {
   it('shows the ask on the commit it is for, and offers it again when it stalled', () => {
     const { container, rerender } = rail({
       onLayerCommit: vi.fn(),
-      commitLayersRequest: { sha: 'bbbbbbb2', request: 'outlining' },
+      commitLayersRequest: { shas: ['bbbbbbb2'], request: 'outlining' },
     })
     const rows = [...container.querySelectorAll('.row-commit')]
     const status = rows[1]!.querySelector('.row-layering')
@@ -135,7 +135,7 @@ describe('CommitRail', () => {
         onPick={vi.fn()}
         viewed={new Set()}
         onLayerCommit={vi.fn()}
-        commitLayersRequest={{ sha: 'bbbbbbb2', request: 'stalled' }}
+        commitLayersRequest={{ shas: ['bbbbbbb2'], request: 'stalled' }}
       />,
     )
     expect(rows[1]!.querySelector('.row-layering')).toBe(status)
@@ -145,6 +145,80 @@ describe('CommitRail', () => {
         .getByLabelText('No layers came back, ask again: Resolve weekdays')
         .getAttribute('data-tip'),
     ).toBe('No layers came back · ask again')
+  })
+
+  const parserLayers = () =>
+    new Map([
+      [
+        'aaaaaaa1',
+        resolveLayers(
+          {
+            items: [{ id: 'l1', title: 'Parser', files: ['src/parse.ts'] }],
+            postedAt: '2026-11-30T00:00:00Z',
+          },
+          FILES.get('aaaaaaa1')!,
+        ),
+      ],
+    ])
+
+  it('asks for the layers of every commit without them from the head row, beside the switch', () => {
+    const onLayerAll = vi.fn()
+    const { container } = rail({ onLayerAll, source: <div className="src-seg">switch</div> })
+    const row = container.querySelector('.lr-head-row')!
+    expect(row.querySelector('.src-seg')?.textContent).toBe('switch')
+    fireEvent.click(screen.getByLabelText('Layer all 3 commits without layers'))
+    expect(onLayerAll).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts only the commits without layers, and hides the button under two of them', () => {
+    const { rerender } = rail({ onLayerAll: vi.fn(), layersBySha: parserLayers() })
+    expect(screen.getByLabelText('Layer all 2 commits without layers')).toBeTruthy()
+    rerender(
+      <CommitRail
+        commits={COMMITS.slice(0, 2)}
+        filesBySha={FILES}
+        activeSha="aaaaaaa1"
+        onPick={vi.fn()}
+        viewed={new Set()}
+        onLayerAll={vi.fn()}
+        layersBySha={parserLayers()}
+      />,
+    )
+    expect(screen.queryByLabelText(/Layer all/)).toBeNull()
+  })
+
+  it('hides the button while an ask stands, and shows the ask on each asked row', () => {
+    const { container } = rail({
+      commitLayersRequest: { shas: ['aaaaaaa1', 'bbbbbbb2'], request: 'queued' },
+    })
+    expect(screen.queryByLabelText(/Layer all/)).toBeNull()
+    const status = [...container.querySelectorAll('.row-commit .row-layering')].map(
+      (s) => s.textContent,
+    )
+    expect(status).toEqual(['Asked', 'Asked', ''])
+  })
+
+  it('offers to ask again from the head when a Layer all ask stalled', () => {
+    const onLayerAll = vi.fn()
+    rail({
+      onLayerAll,
+      commitLayersRequest: { shas: ['aaaaaaa1', 'bbbbbbb2'], request: 'stalled' },
+    })
+    const button = screen.getByLabelText('No layers came back, ask again: layer all commits')
+    expect(button.textContent).toBe('Ask again')
+    fireEvent.click(button)
+    expect(onLayerAll).toHaveBeenCalled()
+  })
+
+  it('keeps the head button as Layer all when an ask for one commit stalled', () => {
+    rail({
+      onLayerAll: vi.fn(),
+      onLayerCommit: vi.fn(),
+      commitLayersRequest: { shas: ['bbbbbbb2'], request: 'stalled' },
+    })
+    expect(screen.getByLabelText('Layer all 3 commits without layers').textContent).toBe(
+      'Layer all',
+    )
   })
 
   it('offers no layer action while the steps are on their way', () => {

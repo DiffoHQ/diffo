@@ -274,11 +274,20 @@ export interface LayersRequestedProps {
   preset: LayersAskKind
   /** The ask carried a note for this change. Never the note. */
   note: boolean
+  /** How many commits a "Layer all" ask named. */
+  commits?: number
   /** The open asked, not the reviewer (Settings → Layer a new review). */
   atOpen?: 'auto' | 'always'
 }
 
-export type LayersAskKind = 'agent' | 'built-in' | 'custom' | 'one-time' | 'add' | 'commit'
+export type LayersAskKind =
+  | 'agent'
+  | 'built-in'
+  | 'custom'
+  | 'one-time'
+  | 'add'
+  | 'commit'
+  | 'commits'
 
 export interface FailedProps {
   step: FailedStep
@@ -400,6 +409,7 @@ export class Telemetry {
       refresh: props.refresh,
       preset: props.preset,
       note: props.note,
+      ...(props.commits !== undefined ? { commits: props.commits } : {}),
       ...(props.atOpen ? { at_open: props.atOpen } : {}),
     })
   }

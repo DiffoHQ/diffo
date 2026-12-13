@@ -12187,6 +12187,12 @@ span.elsewhere-go {
   margin: 0 auto 0 var(--s-3);
 }
 
+/* Layer all keeps to the end of the commits' head row. */
+.lr-head-row > .lr-layer-all {
+  flex: none;
+  margin-left: auto;
+}
+
 /* The title takes the row; the "more" and the fold keep to its end. */
 .lr-head-row > .lr-preset,
 .lr-head-row > .lr-title-plain {
