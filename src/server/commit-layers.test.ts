@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -504,6 +504,13 @@ describe('layering all commits', () => {
     expect(queue.commitLayersRequest()?.shas).toEqual([second])
   })
 
+  it('leaves out a commit with no files', async () => {
+    const { app, queue, root, first, second } = setup()
+    git(root, 'commit', '-q', '--allow-empty', '-m', 'Nothing')
+    await layerAll(app)
+    expect(queue.commitLayersRequest()?.shas).toEqual([first, second])
+  })
+
   it('refuses when every commit has its layers', async () => {
     const { app, queue, first, second } = setup()
     await post(app, {
@@ -543,7 +550,7 @@ describe('layering all commits', () => {
     })
     expect(await partial.json()).toMatchObject({
       commitsOwed: [second],
-      note: expect.stringContaining(second.slice(0, 7)),
+      note: expect.stringContaining(second),
     })
     expect(queue.commitLayersRequest()).toEqual({ shas: [second], request: 'outlining' })
     const rest = await post(app, {
@@ -575,6 +582,48 @@ describe('layering all commits', () => {
     expect(payload.prompt).toContain(first)
     expect(payload.prompt).not.toContain(second)
     expect(queue.commitLayersRequest()).toEqual({ shas: [first], request: 'outlining' })
+  })
+
+  it('keeps an asked commit that git could not read at the poll', async () => {
+    const { app, queue, root, first, second } = setup()
+    await layerAll(app)
+    renameSync(join(root, '.git'), join(root, '.git-off'))
+    let payload: Awaited<ReturnType<typeof poll>>
+    try {
+      payload = await poll(app)
+    } finally {
+      renameSync(join(root, '.git-off'), join(root, '.git'))
+    }
+    expect(payload.prompt).toContain(`read it with \`git show ${second}\``)
+    expect(queue.commitLayersRequest()).toEqual({ shas: [first, second], request: 'outlining' })
+  })
+
+  it('leaves a newer ask alone when its own ask was replaced while it read the branch', async () => {
+    const { app, queue, first, second } = setup()
+    await layerAll(app)
+    await poll(app)
+    const peek = queue.peekLayersAsk.bind(queue)
+    let swapped = false
+    vi.spyOn(queue, 'peekLayersAsk').mockImplementation(() => {
+      const ask = peek()
+      if (!swapped) {
+        swapped = true
+        queue.takeLayersAsk()
+        queue.layersPosted()
+        queue.enqueueLayers({ kind: 'commit', shas: [second] })
+        queue.confirm(queue.take()!, [])
+      }
+      return ask
+    })
+    const res = await post(app, {
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    })
+    expect(swapped).toBe(true)
+    expect(await res.json()).not.toHaveProperty('commitsOwed')
+    expect(queue.commitLayersRequest()).toEqual({ shas: [second], request: 'outlining' })
+    expect(queue.peekLayersAsk()).toEqual({ kind: 'commit', shas: [second] })
   })
 
   it('does not owe an asked commit that left the branch after the poll', async () => {

@@ -2395,7 +2395,7 @@ const readCommit = (sha: string): string =>
   sha === UNCOMMITTED ? 'git diff HEAD' : `git show ${sha}`
 
 function commitFileLines(commit: AskCommit, cap = HUNK_LIST_CAP): string[] {
-  if (cap <= 0) return [`  read it with \`${readCommit(commit.sha)}\``]
+  if (cap <= 0 || commit.files.length === 0) return [`  read it with \`${readCommit(commit.sha)}\``]
   const shown = commit.files.slice(0, cap)
   const lines = shown.map((file) => {
     const spans =

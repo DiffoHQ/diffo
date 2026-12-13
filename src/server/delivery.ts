@@ -500,9 +500,9 @@ export class DeliveryQueue {
 
   /** A commits ask in the agent's hands now wants only these: the rest are
    * posted, or left the branch. */
-  narrowCommitAsk(shas: string[]): void {
+  narrowCommitAsk(from: LayersAsk, shas: string[]): void {
     const bucket = this.buckets.get(this.scope)
-    if (bucket?.asked?.kind !== 'commit') return
+    if (bucket?.asked?.kind !== 'commit' || bucket.asked !== from) return
     bucket.asked = { kind: 'commit', shas }
     this.notify()
   }

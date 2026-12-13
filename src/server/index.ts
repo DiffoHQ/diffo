@@ -1281,14 +1281,19 @@ export function createApp(
     // A commits ask is answered once every asked commit still on the branch
     // has its layers; a post that leaves some out keeps the ask on them.
     let commitsOwed: string[] = []
+    let answered = answersCommit
     if (commitAsk && answersCommit && !draft) {
       const listed = await listCommits(ctx.root, ctx.spec).catch(() => null)
       const onBranch = listed ? new Set(listed.commits.map((c) => c.sha)) : null
-      commitsOwed = commitAsk.shas.filter(
-        (sha) => !postedShas.has(sha) && (onBranch === null || onBranch.has(sha)),
-      )
-      if (commitsOwed.length === 0) queue?.takeLayersAsk()
-      else queue?.narrowCommitAsk(commitsOwed)
+      if (queue?.peekLayersAsk() !== commitAsk) {
+        answered = false
+      } else {
+        commitsOwed = commitAsk.shas.filter(
+          (sha) => !postedShas.has(sha) && (onBranch === null || onBranch.has(sha)),
+        )
+        if (commitsOwed.length === 0) queue?.takeLayersAsk()
+        else queue?.narrowCommitAsk(commitAsk, commitsOwed)
+      }
     }
     const stepsOwed = !stepsPosted && standing !== null && commitAsk === null
     const prior = review.get().layers
@@ -1317,7 +1322,7 @@ export function createApp(
     // The post answers a standing request, if there was one: "Outlining…" gives
     // way to the outline, and the agent is back in the re-poll grace. A draft
     // only restarts the stall clock: the full post is still owed.
-    if ((stepsPosted && commitAsk === null) || answersCommit) {
+    if ((stepsPosted && commitAsk === null) || answered) {
       if (draft || commitsOwed.length > 0) queue?.layersDrafted()
       else queue?.layersPosted()
     }
@@ -1352,7 +1357,12 @@ export function createApp(
    * when the ask is only to add what is outside the layers there, the layers
    * as they stand and what to place in them. */
   const commitAskOf = async (sha: string): Promise<AskCommit | null> => {
-    const commit = await getCommitChangeset(ctx.root, ctx.spec, sha).catch(() => null)
+    let commit: Awaited<ReturnType<typeof getCommitChangeset>>
+    try {
+      commit = await getCommitChangeset(ctx.root, ctx.spec, sha)
+    } catch {
+      return { sha, subject: '', files: [] }
+    }
     if (!commit) return null
     const message =
       sha === UNCOMMITTED ? null : await getCommitMessage(ctx.root, ctx.spec, sha).catch(() => null)
@@ -1524,7 +1534,9 @@ export function createApp(
     let shas: string[]
     if (all) {
       const listed = await listCommits(ctx.root, ctx.spec).catch(() => null)
-      shas = (listed?.commits ?? []).map((commit) => commit.sha).filter((s) => !layered(s))
+      shas = (listed?.commits ?? [])
+        .filter((commit) => commit.stats.files > 0 && !layered(commit.sha))
+        .map((commit) => commit.sha)
       if (shas.length === 0) return c.json({ error: 'every commit has its layers' }, 400)
     } else {
       const commit = await getCommitChangeset(ctx.root, ctx.spec, sha).catch(() => null)
@@ -2669,8 +2681,9 @@ export function createApp(
           }
           const snapshot = queue.take()
           if (!snapshot) continue
-          const askedShas =
-            snapshot.kind === 'layers' && snapshot.ask.kind === 'commit' ? snapshot.ask.shas : null
+          const commitAsk =
+            snapshot.kind === 'layers' && snapshot.ask.kind === 'commit' ? snapshot.ask : null
+          const askedShas = commitAsk?.shas ?? null
           const commitAsks =
             askedShas === null
               ? []
@@ -2704,8 +2717,11 @@ export function createApp(
           if (askGone) {
             queue.takeLayersAsk()
             queue.layersPosted()
-          } else if (askedShas !== null && commitAsks.length < askedShas.length) {
-            queue.narrowCommitAsk(commitAsks.map((commit) => commit.sha))
+          } else if (commitAsk !== null && commitAsks.length < commitAsk.shas.length) {
+            queue.narrowCommitAsk(
+              commitAsk,
+              commitAsks.map((commit) => commit.sha),
+            )
           }
           // The payload carried a reply protocol only when threads rode with it.
           if (payload.threadIds.length > 0) queue.markProtocolSent()
