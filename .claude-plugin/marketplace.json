@@ -1,0 +1,17 @@
+{
+  "name": "diffo",
+  "description": "Diffo, live code review for code your agent wrote",
+  "owner": {
+    "name": "DiffoHQ",
+    "url": "https://github.com/DiffoHQ"
+  },
+  "plugins": [
+    {
+      "name": "diffo",
+      "source": {
+        "source": "npm",
+        "package": "@diffohq/diffo"
+      }
+    }
+  ]
+}
