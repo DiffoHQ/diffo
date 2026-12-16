@@ -7,6 +7,10 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.41.0] — 2026-12-16
+
 ### Added
 
 - **Claude Code plugin marketplace.** `/plugin marketplace add DiffoHQ/diffo`, then
@@ -1501,7 +1505,8 @@ shipped in it, written as a starting point rather than a history.
 - **Guided reading** — splitting a large change into an ordered sequence of small,
   reviewable sections — is designed but not built.
 
-[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/DiffoHQ/diffo/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/DiffoHQ/diffo/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/DiffoHQ/diffo/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/DiffoHQ/diffo/compare/v0.37.0...v0.38.0
