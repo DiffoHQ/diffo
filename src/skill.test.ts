@@ -243,4 +243,13 @@ describe('plugin.json (Agent Plugins manifest)', () => {
     expect(mirror).toEqual(claudePlugin)
     expect(pkg.files).toContain('.claude-plugin/plugin.json')
   })
+
+  it('is installed by the marketplace from the published package', () => {
+    const marketplace = JSON.parse(
+      readFileSync(join(repoRoot, '.claude-plugin/marketplace.json'), 'utf-8'),
+    )
+    expect(marketplace.plugins).toEqual([
+      expect.objectContaining({ name: plugin.name, source: { source: 'npm', package: pkg.name } }),
+    ])
+  })
 })

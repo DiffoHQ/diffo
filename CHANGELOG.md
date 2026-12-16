@@ -7,7 +7,13 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Claude Code plugin marketplace.** `/plugin marketplace add DiffoHQ/diffo`, then
+  `/plugin install diffo@diffo`, installs the skill, and Claude Code can keep it
+  updated. If you installed the skill with
+  `diffo setup` or `npx skills add`, delete `~/.claude/skills/diffo` after
+  installing the plugin: that copy never updates and would sit beside it.
 
 ## [0.40.0] — 2026-12-10
 
