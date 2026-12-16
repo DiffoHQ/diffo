@@ -1,4 +1,4 @@
-import { indexOfSideLine, translateHunkAnchor } from '../shared/anchors.js'
+import { findHunk, type HunkAnchor, indexOfSideLine } from '../shared/anchors.js'
 import type { Anchor, ReviewThread } from '../shared/review.js'
 import type { DiffLine, FileChange, Hunk } from '../shared/types.js'
 
@@ -73,17 +73,138 @@ function rehome(files: FileChange[], anchor: Extract<Anchor, { kind: 'hunk' }>):
   return file.hunks.find((h) => lineIndexForAnchor(h.lines, anchor) !== -1)?.id ?? null
 }
 
-/**
- * The partition for one commit's own diff: the threads about its files, each
- * hunk anchor renamed from the full diff's numbering into the commit's where
- * the two share the hunk, so the card sits under the line it is about. A
- * thread on a file the commit did not touch is not placed; it is read on the
- * Files tab. Commit-message threads are all placed, each under its own commit.
- */
+export interface CommitDiff {
+  sha: string
+  files: readonly FileChange[]
+}
+
+export interface LineOwner {
+  sha: string
+  anchor: Anchor
+}
+
+const NEIGHBOURS = 2
+
+function sideNo(line: DiffLine, side: 'old' | 'new'): number | null {
+  return side === 'old' ? line.oldNo : line.newNo
+}
+
+function neighbourScore(
+  a: readonly DiffLine[],
+  ai: number,
+  b: readonly DiffLine[],
+  bi: number,
+): number {
+  let score = 0
+  for (let k = 1; k <= NEIGHBOURS; k++) {
+    if (a[ai - k] && b[bi - k] && a[ai - k]!.text === b[bi - k]!.text) score++
+    if (a[ai + k] && b[bi + k] && a[ai + k]!.text === b[bi + k]!.text) score++
+  }
+  return score
+}
+
+interface SourceLines {
+  lines: readonly DiffLine[]
+  start: number
+  end: number
+}
+
+function diffLines(anchor: HunkAnchor, fullFiles: readonly FileChange[]): SourceLines | null {
+  const src = findHunk(fullFiles, anchor.hunkId)
+  if (!src) return null
+  const start = indexOfSideLine(src.lines, anchor.side, anchor.line)
+  if (start === -1) return null
+  const endIndex =
+    anchor.endLine === undefined ? start : indexOfSideLine(src.lines, anchor.side, anchor.endLine)
+  return { lines: src.lines, start, end: endIndex === -1 ? start : endIndex }
+}
+
+function ownerOf(
+  anchor: HunkAnchor,
+  fullFiles: readonly FileChange[],
+  commits: readonly CommitDiff[],
+): LineOwner | null {
+  const fileAnchor: Anchor = { kind: 'file', path: anchor.path }
+  const from =
+    anchor.fromCommit !== undefined ? commits.find((c) => c.sha === anchor.fromCommit) : undefined
+  const fallback = from ? { sha: from.sha, anchor: fileAnchor } : null
+  const src = diffLines(anchor, fullFiles)
+  if (!src) return fallback
+  const { start, end } = src
+  let target = -1
+  for (let i = start; i <= end; i++) {
+    if (src.lines[i]!.kind !== 'context') {
+      target = i
+      break
+    }
+  }
+  if (target === -1 && from) target = start
+  if (target === -1) return null
+  const want = src.lines[target]!
+  const pool = from ? [from] : commits
+  let best: { sha: string; hunk: Hunk; index: number; score: number } | null = null
+  for (const commit of pool) {
+    const file = commit.files.find((f) => f.path === anchor.path)
+    if (!file) continue
+    for (const hunk of file.hunks) {
+      hunk.lines.forEach((line, index) => {
+        if (line.text !== want.text) return
+        if (!from && line.kind !== want.kind) return
+        const score = neighbourScore(src.lines, target, hunk.lines, index)
+        const later = want.kind === 'add' || from !== undefined
+        if (
+          !best ||
+          score > best.score ||
+          (score === best.score && later && best.sha !== commit.sha)
+        ) {
+          best = { sha: commit.sha, hunk, index, score }
+        }
+      })
+    }
+  }
+  if (!best) return fallback
+  const found = best as { sha: string; hunk: Hunk; index: number; score: number }
+  const at = found.hunk.lines[found.index]!
+  const side = at.kind === 'del' ? 'old' : at.kind === 'add' ? 'new' : anchor.side
+  const line = sideNo(at, side)
+  if (line === null) return { sha: found.sha, anchor: fileAnchor }
+  const span = end - target
+  const endAt = span > 0 ? found.hunk.lines[found.index + span] : undefined
+  const endLine = endAt ? sideNo(endAt, side) : null
+  return {
+    sha: found.sha,
+    anchor: {
+      kind: 'hunk',
+      hunkId: found.hunk.id,
+      path: anchor.path,
+      side,
+      line,
+      ...(endLine !== null && endLine > line ? { endLine } : {}),
+    },
+  }
+}
+
+export function commitLineOwners(
+  threads: readonly ReviewThread[],
+  fullFiles: readonly FileChange[],
+  commits: readonly CommitDiff[],
+): Map<string, LineOwner> {
+  const owners = new Map<string, LineOwner>()
+  for (const thread of threads) {
+    const anchor = thread.anchor
+    if (anchor.kind !== 'hunk' || anchor.commit !== undefined) continue
+    const owner = ownerOf(anchor, fullFiles, commits)
+    if (owner) owners.set(thread.id, owner)
+  }
+  return owners
+}
+
 export function partitionForCommit(
   commitFiles: FileChange[],
-  fullFiles: readonly FileChange[],
+  sha: string,
   threads: readonly ReviewThread[],
+  owners: ReadonlyMap<string, LineOwner>,
+  listed: ReadonlySet<string>,
 ): ThreadPartition {
   const paths = new Set(commitFiles.map((f) => f.path))
   const placed: ReviewThread[] = []
@@ -96,7 +217,26 @@ export function partitionForCommit(
     } else if (anchor.kind === 'file') {
       if (paths.has(anchor.path)) placed.push(thread)
     } else if (anchor.kind === 'hunk' && paths.has(anchor.path)) {
-      placed.push({ ...thread, anchor: translateHunkAnchor(anchor, fullFiles, commitFiles) })
+      if (anchor.commit !== undefined && listed.has(anchor.commit)) {
+        if (anchor.commit === sha) placed.push(thread)
+        continue
+      }
+      if (
+        anchor.commit !== undefined &&
+        anchor.fromCommit !== undefined &&
+        listed.has(anchor.fromCommit)
+      ) {
+        if (anchor.fromCommit === sha) {
+          placed.push({ ...thread, anchor: { kind: 'file', path: anchor.path } })
+        }
+        continue
+      }
+      const owner = owners.get(thread.id)
+      if (owner) {
+        if (owner.sha === sha) placed.push({ ...thread, anchor: owner.anchor })
+      } else {
+        placed.push({ ...thread, anchor: { kind: 'file', path: anchor.path } })
+      }
     }
   }
   return partitionThreads(commitFiles, placed)
