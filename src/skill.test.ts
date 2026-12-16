@@ -234,4 +234,13 @@ describe('plugin.json (Agent Plugins manifest)', () => {
     expect(plugin.$schema).toBe('https://agent-plugins.org/schemas/1.0.0/plugin.schema.json')
     expect(pkg.files).toContain('plugin.json')
   })
+
+  it('is mirrored in .claude-plugin/plugin.json, which ships in the npm package', () => {
+    // Claude Code reads only this copy, and its `version` decides when installed
+    // plugins update, so it moves with every release.
+    const { $schema: _, ...claudePlugin } = plugin
+    const mirror = JSON.parse(readFileSync(join(repoRoot, '.claude-plugin/plugin.json'), 'utf-8'))
+    expect(mirror).toEqual(claudePlugin)
+    expect(pkg.files).toContain('.claude-plugin/plugin.json')
+  })
 })

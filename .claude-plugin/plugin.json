@@ -1,0 +1,13 @@
+{
+  "name": "diffo",
+  "version": "0.40.0",
+  "description": "Local, live code review for the AI age — read what the agent wrote and send feedback straight back, or review a GitHub pull request with your agent beside you",
+  "author": {
+    "name": "DiffoHQ",
+    "url": "https://github.com/DiffoHQ"
+  },
+  "homepage": "https://github.com/DiffoHQ/diffo",
+  "repository": "https://github.com/DiffoHQ/diffo",
+  "license": "Apache-2.0",
+  "keywords": ["git", "diff", "code-review", "pull-request", "github", "cli", "ai"]
+}
