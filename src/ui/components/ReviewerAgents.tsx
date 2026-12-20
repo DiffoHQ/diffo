@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   CUSTOM_ROLES_MAX,
   type ReviewerRole,
@@ -574,7 +574,10 @@ function RoleConversation({
     if (madeId !== undefined) onMade?.(madeId)
   }, [madeId, onMade])
   const waiting = conversation.thread.messages.at(-1)?.author === 'reviewer'
-  useEffect(() => {
+  // A layout effect, so the word is in before the page can take a click: a
+  // passive one can run after the message is on screen, and a Close in that
+  // gap would close without asking.
+  useLayoutEffect(() => {
     onWaiting?.(waiting)
     return () => onWaiting?.(false)
   }, [waiting, onWaiting])
