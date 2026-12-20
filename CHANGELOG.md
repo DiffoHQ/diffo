@@ -7,6 +7,10 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.42.0] — 2026-12-20
+
 ### Added
 
 - **Layers inside a commit.** On a branch with several commits, press
@@ -41,6 +45,14 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
   newline or space was enough to lose it. When two commits on the branch have
   that message, the comment no longer moves to the first of them: it stays
   where it is, among the comments the changeset left behind.
+
+### Fixed
+
+- **A pull request in a very large repo opens.** Opening one in a repo the
+  size of Chromium fetches, checks out and diffs before the review is ready.
+  The fetch was stopped after a minute and the CLI gave up on the review
+  another minute later, so the open failed or looked stuck. Both now wait up
+  to ten minutes; a stalled network or a review that exits still ends the wait.
 
 ## [0.41.0] — 2026-12-16
 
@@ -1538,7 +1550,8 @@ shipped in it, written as a starting point rather than a history.
 - **Guided reading** — splitting a large change into an ordered sequence of small,
   reviewable sections — is designed but not built.
 
-[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.41.0...HEAD
+[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.42.0...HEAD
+[0.42.0]: https://github.com/DiffoHQ/diffo/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/DiffoHQ/diffo/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/DiffoHQ/diffo/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/DiffoHQ/diffo/compare/v0.38.0...v0.39.0
