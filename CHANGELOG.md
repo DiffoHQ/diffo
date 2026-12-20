@@ -7,7 +7,10 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- Closing Reviewer agents right after you write to the agent asks first, as it
+  does once the page settles; before, a quick Close could shut it without asking.
 
 ## [0.42.0] — 2026-12-20
 
