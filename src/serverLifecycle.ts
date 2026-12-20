@@ -121,8 +121,12 @@ async function waitUntil(
  * error there only sent the user to retry into the server that came up
  * meanwhile. A daemon that exits ends the wait at once, so this never delays an
  * error, only a slow start.
+ *
+ * Ten minutes, the same as a fetch may take: opening a pull request in a
+ * Chromium-sized repo fetches, checks out a second worktree and diffs it before
+ * the daemon listens, and a minute gave up on one that came up later.
  */
-const STILL_STARTING_MS = 60_000
+const STILL_STARTING_MS = 10 * 60_000
 
 /**
  * Retire a server we own: ask nicely over HTTP, and only if it lingers (a

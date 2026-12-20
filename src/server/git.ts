@@ -807,8 +807,12 @@ export function prHeadRef(number: number): string {
 /** A fetch talks to the network, and a network that answers nothing must not
  * hold a process forever: git itself has no timeout on a stalled transport, so
  * the child is killed after this long and the call fails like any other. No
- * prompt either — a daemon has no terminal to type a passphrase into. */
-const FETCH_TIMEOUT_MS = 60_000
+ * prompt either — a daemon has no terminal to type a passphrase into.
+ *
+ * Minutes, not seconds: the first fetch of a pull request in a Chromium-sized
+ * repo (an upstream rebase, hundreds of commits) is real transfer, not a stall,
+ * and a 60s kill failed the open outright. */
+const FETCH_TIMEOUT_MS = 10 * 60_000
 const FETCH_ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0' }
 
 function fetchSync(root: string, args: string[]): void {
