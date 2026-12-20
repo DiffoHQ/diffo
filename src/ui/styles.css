@@ -16994,3 +16994,30 @@ button.agents-row-open {
     transition: none;
   }
 }
+
+/* A layered commit's Layers / Files pills, under its row. */
+.cr-view {
+  display: flex;
+  gap: var(--s-1);
+  padding: 2px 0 var(--s-1) 28px;
+}
+.cr-view-pill {
+  font: inherit;
+  font-size: var(--t-12);
+  padding: 1px 9px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.cr-view-pill:hover {
+  background: var(--fill);
+}
+.cr-view-on,
+.cr-view-on:hover {
+  background: var(--fill-2);
+  border-color: var(--fill-2);
+  color: var(--ink);
+  font-weight: 600;
+}

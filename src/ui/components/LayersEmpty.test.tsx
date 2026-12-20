@@ -22,6 +22,15 @@ describe('LayersEmpty', () => {
     expect(onOutline).toHaveBeenCalledWith(undefined)
   })
 
+  it('quiet, with no asking now: the button is off and says why', () => {
+    render(<LayersEmpty state="quiet" waitingOn="The agent is layering commits." />)
+    expect(
+      (screen.getByRole('button', { name: /Ask the agent for layers/ }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+    expect(screen.getByText('The agent is layering commits.')).toBeTruthy()
+  })
+
   it('quiet, with presets: "Layer by" opens on the default, and the ask carries the pick', () => {
     const onOutline = vi.fn()
     const onManagePresets = vi.fn()

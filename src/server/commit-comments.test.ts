@@ -13,6 +13,7 @@ import {
 } from './commits.js'
 import { DiffoDb } from './db.js'
 import { DeliveryQueue } from './delivery.js'
+import { listCommitShasAsync } from './git.js'
 import { createApp } from './index.js'
 import { ReviewStore } from './review.js'
 import { ChangesetStore } from './store.js'
@@ -348,6 +349,7 @@ describe('the commit reconciler', () => {
   }
   const realDeps = {
     listMessages: listCommitMessages,
+    listShas: listCommitShasAsync,
     messagesOf: commitMessagesOf,
     follow: followCommitLine,
   }

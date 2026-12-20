@@ -185,8 +185,8 @@ describe.skipIf(!existsSync(cliPath))('diffo binary (e2e smoke)', () => {
       ),
     ) as { commitsOwed?: string[]; note?: string; next_step: string }
     expect(posted.commitsOwed).toEqual([second])
-    expect(posted.note).toContain(second)
-    expect(posted.next_step).toContain(second)
+    expect(posted.note).toContain(second.slice(0, 7))
+    expect(posted.next_step).toContain(second.slice(0, 7))
     expect(posted.next_step).not.toContain('The layers are live')
   })
 

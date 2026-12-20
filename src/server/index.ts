@@ -1266,6 +1266,7 @@ export function createApp(
     // A post before the first poll answers the open's ask all the same.
     if (stepsPosted) queue?.adoptParkedAtOpen()
     const postedShas = new Set(commitPosts.map((p) => p.sha))
+    if (postedShas.size > 0) queue?.adoptParkedCommitAsk(postedShas)
     const standing = queue?.peekLayersAsk() ?? null
     const commitAsk = standing?.kind === 'commit' ? standing : null
     const answersCommit = commitAsk?.shas.some((sha) => postedShas.has(sha)) ?? false
@@ -1301,8 +1302,10 @@ export function createApp(
         else queue?.narrowCommitAsk(current, commitsOwed)
       }
     } else {
+      // A draft owes its own commits' full post, not a second mention of them.
       const current = queue?.peekLayersAsk() ?? null
-      if (current?.kind === 'commit') commitsOwed = current.shas
+      if (current?.kind === 'commit')
+        commitsOwed = draft ? current.shas.filter((sha) => !postedShas.has(sha)) : current.shas
     }
     const stepsOwed = !stepsPosted && standing !== null && commitAsk === null
     const prior = review.get().layers
@@ -1346,7 +1349,7 @@ export function createApp(
       ...(commitsOwed.length > 0
         ? {
             commitsOwed,
-            note: `the reviewer asked for the layers of more commits: post the layers of ${commitsOwed.join(', ')} too`,
+            note: `the reviewer asked for the layers of ${commitsOwed.length} more commit${commitsOwed.length === 1 ? '' : 's'}: post the layers of each sha in commitsOwed too (${commitsOwed.map((sha) => sha.slice(0, 7)).join(', ')})`,
           }
         : stepsOwed
           ? {
@@ -1435,6 +1438,15 @@ export function createApp(
     // preset, else the reviewer's default.
     if (body?.atOpen === true) {
       const mode = layersAtOpen(settings)
+      // A commits ask the reviewer made still stands for a new session: one
+      // that a past session holds is asked again, whatever the at-open mode,
+      // so neither it nor the steps ask waits on a dead session to stall.
+      const commitRequest = queue.commitLayersRequest()
+      const held = queue.peekLayersAsk()
+      if (commitRequest && commitRequest.request !== 'queued' && held?.kind === 'commit') {
+        queue.enqueueLayers(held)
+        return c.json({ ok: true, asked: true, atOpen: mode, request: queue.layersRequest() })
+      }
       const state = review.get()
       const request = queue.layersRequest()
       if (

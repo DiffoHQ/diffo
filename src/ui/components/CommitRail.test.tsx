@@ -108,6 +108,44 @@ describe('CommitRail', () => {
     expect(onPickLayer).toHaveBeenCalledWith('bbbbbbb2', 'l2')
   })
 
+  it('flips a layered commit between its layers and its files, never both at once', () => {
+    const layersBySha = new Map([
+      [
+        'bbbbbbb2',
+        resolveLayers(
+          {
+            items: [
+              { id: 'l2', title: 'Weekday rule', files: ['src/weekday.ts'] },
+              { id: 'l3', title: 'Tests', kind: 'background', files: ['src/dates.ts'] },
+            ],
+            postedAt: '2026-11-30T00:00:00Z',
+          },
+          FILES.get('bbbbbbb2')!,
+        ),
+      ],
+    ])
+    const { container } = rail({ layersBySha })
+    const steps = () =>
+      [...container.querySelectorAll('.ch-steps .row-layer')].map(
+        (r) => r.querySelector('.row-base')?.textContent,
+      )
+    // Opens on its layers; the background layer folds under one row.
+    expect(steps()).toEqual(['Weekday rule'])
+    expect(container.querySelector('.ch-files')).toBeNull()
+    fireEvent.click(screen.getByText('Other changes'))
+    expect(steps()).toEqual(['Weekday rule', 'Tests'])
+    // The files pill swaps the layers for the commit's own file tree.
+    fireEvent.click(screen.getByRole('button', { name: '2 files' }))
+    expect(steps()).toEqual([])
+    expect(container.querySelector('.ch-files')?.textContent).toContain('weekday.ts')
+    fireEvent.click(screen.getByRole('button', { name: '2 layers' }))
+    expect(steps()).toEqual(['Weekday rule', 'Tests'])
+    // The chevron folds the commit: no pills, no layers.
+    fireEvent.click(screen.getByLabelText('Hide the files in Resolve weekdays'))
+    expect(steps()).toEqual([])
+    expect(screen.queryByRole('button', { name: '2 files' })).toBeNull()
+  })
+
   it('asks the agent to layer one commit from its row, without picking it', () => {
     const onLayerCommit = vi.fn()
     const onPick = vi.fn()

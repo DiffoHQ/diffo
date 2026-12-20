@@ -775,7 +775,16 @@ export class ReviewStore {
     return all
   }
 
-  reconcileCommitLayers(listed: readonly CommitMessage[]): void {
+  /**
+   * Commit layers follow their commit, by its message. Layers whose commit is
+   * not on the branch right now are kept, the way commit threads are: a rebase
+   * mid-way, or a reset before the commit is made again, lists only part of
+   * the branch, and they come back to the commit that returns with their
+   * message. `headMoved` says a commit was made or the branch rewritten since
+   * the last pass: the uncommitted edits' layers were drawn for edits that are
+   * no longer the uncommitted ones, so they go.
+   */
+  reconcileCommitLayers(listed: readonly CommitMessage[], headMoved = false): void {
     const current = this.state.commitLayers
     if (!current || listed.length === 0) return
     const shas = new Set(listed.map((c) => c.sha))
@@ -783,15 +792,24 @@ export class ReviewStore {
     const next: Record<string, CommitLayers> = {}
     let changed = false
     for (const [sha, layers] of Object.entries(current)) {
-      if (sha === UNCOMMITTED || shas.has(sha)) {
+      if (sha === UNCOMMITTED) {
+        if (headMoved) changed = true
+        else next[sha] = layers
+        continue
+      }
+      if (shas.has(sha)) {
         next[sha] = layers
         continue
       }
-      changed = true
       const moved = layers.message
         ? byMessage(layers.message.subject, layers.message.body ?? '')
         : undefined
-      if (moved && !current[moved] && !next[moved]) next[moved] = layers
+      if (moved && !current[moved] && !next[moved]) {
+        next[moved] = layers
+        changed = true
+      } else {
+        next[sha] = layers
+      }
     }
     if (!changed) return
     const { commitLayers: _old, ...rest } = this.state

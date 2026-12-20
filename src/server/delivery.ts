@@ -992,6 +992,20 @@ export class DeliveryQueue {
     this.notify()
   }
 
+  /** A commits post that lands before the poll that would have handed its ask
+   * over answers that ask all the same: it moves into the agent's hands, so the
+   * post narrows or concludes it and it is not delivered a second time. */
+  adoptParkedCommitAsk(posted: ReadonlySet<string>): void {
+    const bucket = this.buckets.get(this.scope)
+    const parked = bucket?.layers
+    if (!bucket || parked?.kind !== 'commit' || !parked.shas.some((sha) => posted.has(sha))) return
+    bucket.layers = null
+    bucket.asked = parked
+    bucket.outlining = Date.now()
+    this.armOutlineWatch()
+    this.notify()
+  }
+
   /** The ask the agent is outlining, without handing it over: what a draft
    * post answers, while the full post is still owed. */
   peekLayersAsk(): LayersAsk | null {

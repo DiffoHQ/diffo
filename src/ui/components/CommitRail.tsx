@@ -3,7 +3,7 @@ import type { ReviewThread } from '../../shared/review.js'
 import { type CommitInfo, type FileChange, UNCOMMITTED } from '../../shared/types.js'
 import type { CommitLayersRequest } from '../api.js'
 import { fileMarks, isFileViewed } from '../fileMarks.js'
-import { layerKey, type ResolvedLayer } from '../layers.js'
+import { layerKey, layerLineStats, type ResolvedLayer } from '../layers.js'
 import { timeAgo } from '../markdown.js'
 import { Icon } from './Icon.js'
 import { LayerFiles, LayerRow } from './LayerRail.js'
@@ -267,6 +267,18 @@ export function CommitRail({
   source?: ReactNode
 } & Omit<FileTreeProps, 'files' | 'notes' | 'forceOpen' | 'viewed' | 'threads'>) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
+  // A layered commit opens on its layers, shut only once folded; one pill per
+  // commit flips it to its plain file tree, so neither is ever stacked under
+  // the other.
+  const [shut, setShut] = useState<ReadonlySet<string>>(new Set())
+  const [byFiles, setByFiles] = useState<ReadonlySet<string>>(new Set())
+  const flip = (set: typeof setShut, key: string) =>
+    set((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
   const toggle = (sha: string) =>
     setOpened((prev) => {
       const next = new Set(prev)
@@ -345,6 +357,77 @@ export function CommitRail({
           const open = opened.has(commit.sha)
           const pending = commit.sha === UNCOMMITTED
           const layers = layersBySha?.get(commit.sha)
+          const hasLayers = layers !== undefined && layers.length > 0
+          const rowOpen = hasLayers ? !shut.has(commit.sha) : open
+          const view = hasLayers && !byFiles.has(commit.sha) ? 'layers' : 'files'
+          const active = commit.sha === activeSha
+          // Background layers fold into one row, as on the Steps rail; the
+          // reviewer's place in one keeps it open.
+          const front = (layers ?? []).flatMap((layer, index) =>
+            layer.kind === 'background' ? [] : [{ layer, index }],
+          )
+          const background = (layers ?? []).flatMap((layer, index) =>
+            layer.kind === 'background' ? [{ layer, index }] : [],
+          )
+          const bgKey = `${commit.sha}:background`
+          const bgOpen =
+            opened.has(bgKey) ||
+            (active && background.some(({ layer }) => layerKey(layer) === activeLayerKey))
+          const bgStats = background.reduce(
+            (sum, { layer }) => {
+              const st = layerLineStats(layer)
+              return {
+                additions: sum.additions + st.additions,
+                deletions: sum.deletions + st.deletions,
+              }
+            },
+            { additions: 0, deletions: 0 },
+          )
+          const renderLayer = (layer: ResolvedLayer, index: number) => {
+            const key = layerKey(layer)
+            const layerOpen = opened.has(`${commit.sha}:${key}`)
+            return (
+              <div key={key} className="ch-layer">
+                <LayerRow
+                  label={layer.derived ? 'Not in any layer' : undefined}
+                  layer={layer}
+                  index={index}
+                  current={active && key === activeLayerKey}
+                  open={layerOpen}
+                  onToggleOpen={() => toggle(`${commit.sha}:${key}`)}
+                  viewed={viewed}
+                  threadCount={layerThreads(commit.sha, layer)}
+                  onPick={() => onPickLayer?.(commit.sha, key)}
+                  onMarkFiles={onMarkLayerFiles}
+                  onClearFiles={onClearLayerFiles}
+                />
+                {layerOpen && layer.files.length > 0 && (
+                  <div className="ch-files">
+                    <LayerFiles
+                      layer={layer}
+                      viewed={viewed}
+                      {...tree}
+                      threads={threadsBySha?.get(commit.sha)}
+                      selectedPath={active ? tree.selectedPath : null}
+                      onPickFile={
+                        tree.onPickFile
+                          ? (path) => {
+                              if (!active || key !== activeLayerKey) {
+                                onPickLayer?.(commit.sha, key)
+                              }
+                              tree.onPickFile?.(path)
+                            }
+                          : undefined
+                      }
+                      onToggleFileViewed={onToggleLayerFileViewed}
+                      onMarkFiles={onMarkLayerFiles}
+                      onClearFiles={onClearLayerFiles}
+                    />
+                  </div>
+                )}
+              </div>
+            )
+          }
           return (
             <div key={commit.sha} className="ch-layer">
               {pending && <div className="rail-rule" />}
@@ -352,8 +435,8 @@ export function CommitRail({
                 commit={commit}
                 files={files}
                 current={commit.sha === activeSha}
-                open={open}
-                onToggleOpen={() => toggle(commit.sha)}
+                open={rowOpen}
+                onToggleOpen={() => (hasLayers ? flip(setShut, commit.sha) : toggle(commit.sha))}
                 viewed={viewed}
                 threadCount={threadCount(commit.sha, files)}
                 onPick={() => onPick(commit.sha)}
@@ -371,57 +454,66 @@ export function CommitRail({
                     : undefined
                 }
               />
-              {layers && layers.length > 0 && (
-                <div className="ch-steps">
-                  {layers.map((layer, index) => {
-                    const key = layerKey(layer)
-                    const active = commit.sha === activeSha
-                    const layerOpen = opened.has(`${commit.sha}:${key}`)
-                    return (
-                      <div key={key} className="ch-layer">
-                        <LayerRow
-                          label={layer.derived ? 'Not in any layer' : undefined}
-                          layer={layer}
-                          index={index}
-                          current={active && key === activeLayerKey}
-                          open={layerOpen}
-                          onToggleOpen={() => toggle(`${commit.sha}:${key}`)}
-                          viewed={viewed}
-                          threadCount={layerThreads(commit.sha, layer)}
-                          onPick={() => onPickLayer?.(commit.sha, key)}
-                          onMarkFiles={onMarkLayerFiles}
-                          onClearFiles={onClearLayerFiles}
-                        />
-                        {layerOpen && layer.files.length > 0 && (
-                          <div className="ch-files">
-                            <LayerFiles
-                              layer={layer}
-                              viewed={viewed}
-                              {...tree}
-                              threads={threadsBySha?.get(commit.sha)}
-                              selectedPath={active ? tree.selectedPath : null}
-                              onPickFile={
-                                tree.onPickFile
-                                  ? (path) => {
-                                      if (!active || key !== activeLayerKey) {
-                                        onPickLayer?.(commit.sha, key)
-                                      }
-                                      tree.onPickFile?.(path)
-                                    }
-                                  : undefined
-                              }
-                              onToggleFileViewed={onToggleLayerFileViewed}
-                              onMarkFiles={onMarkLayerFiles}
-                              onClearFiles={onClearLayerFiles}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
+              {hasLayers && rowOpen && (
+                <div className="cr-view">
+                  <button
+                    type="button"
+                    className={`cr-view-pill${view === 'layers' ? ' cr-view-on' : ''}`}
+                    aria-pressed={view === 'layers'}
+                    onClick={() => view !== 'layers' && flip(setByFiles, commit.sha)}
+                  >
+                    {plural(
+                      front.filter(({ layer }) => !layer.derived).length + background.length,
+                      'layer',
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className={`cr-view-pill${view === 'files' ? ' cr-view-on' : ''}`}
+                    aria-pressed={view === 'files'}
+                    onClick={() => view !== 'files' && flip(setByFiles, commit.sha)}
+                  >
+                    {plural(files?.length ?? commit.stats.files, 'file')}
+                  </button>
                 </div>
               )}
-              {open && files && files.length > 0 && (
+              {hasLayers && rowOpen && view === 'layers' && (
+                <div className="ch-steps">
+                  {front.map(({ layer, index }) => renderLayer(layer, index))}
+                  {background.length > 0 && (
+                    <button
+                      type="button"
+                      className="lr-sec"
+                      aria-expanded={bgOpen}
+                      title="Tests, docs and wiring: open one to check something."
+                      onClick={() => toggle(bgKey)}
+                    >
+                      <span className="lr-sec-name">Other changes</span>
+                      <span className="lr-sec-n">{background.length}</span>
+                      <span className="lr-sec-stat">
+                        {bgStats.additions > 0 && (
+                          <span className="stat-add">+{bgStats.additions.toLocaleString()}</span>
+                        )}
+                        {bgStats.additions > 0 && bgStats.deletions > 0 && ' '}
+                        {bgStats.deletions > 0 && (
+                          <span className="stat-del">−{bgStats.deletions.toLocaleString()}</span>
+                        )}
+                      </span>
+                      <Icon
+                        name="chev"
+                        size="sm"
+                        className={`chevron lr-sec-chev${bgOpen ? '' : ' chevron-shut'}`}
+                      />
+                    </button>
+                  )}
+                  {background.length > 0 && bgOpen && (
+                    <div className="lr-bg">
+                      {background.map(({ layer, index }) => renderLayer(layer, index))}
+                    </div>
+                  )}
+                </div>
+              )}
+              {rowOpen && view === 'files' && files && files.length > 0 && (
                 <div className="ch-files">
                   <FileTree
                     files={files}

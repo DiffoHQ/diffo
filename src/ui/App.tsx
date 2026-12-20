@@ -1253,14 +1253,34 @@ function Review() {
           ? activeLayerFull
           : layersByPathFirst.get(path)
         : undefined
-      const idx = inCommits
-        ? paneOrder.findIndex((f) => f.path === path)
-        : layer
-          ? layer.files.findIndex((f) => f.file.path === path)
-          : allFiles.findIndex((f) => f.path === path)
+      // A commit with layers: the layer the jump enters, found the way
+      // `enterLayerFor` finds it, not the one the pane shows this tick.
+      const commitLayers = inCommits
+        ? (commitLayersBySha.get(commitShaRef.current ?? '') ?? EMPTY_LAYERS)
+        : EMPTY_LAYERS
+      const commitKey =
+        commitLayers.length > 0 ? commitLayerFor(commitLayers, activeCommitLayerKey, path) : null
+      const commitLayer = commitLayers.find((l) => layerKey(l) === commitKey)
+      const idx = commitLayer
+        ? commitLayer.files.findIndex((f) => f.file.path === path)
+        : inCommits
+          ? paneOrder.findIndex((f) => f.path === path)
+          : layer
+            ? layer.files.findIndex((f) => f.file.path === path)
+            : allFiles.findIndex((f) => f.path === path)
       if (idx >= 0) setVisibleCount((c) => Math.max(c, idx + 1))
     },
-    [allFiles, filter.pin, inLayers, activeLayerFull, layersByPathFirst, inCommits, paneOrder],
+    [
+      allFiles,
+      filter.pin,
+      inLayers,
+      activeLayerFull,
+      layersByPathFirst,
+      inCommits,
+      paneOrder,
+      commitLayersBySha,
+      activeCommitLayerKey,
+    ],
   )
   const visibleFiles = useMemo(() => paneOrder.slice(0, visibleCount), [paneOrder, visibleCount])
 
@@ -2420,6 +2440,7 @@ function Review() {
       missing: [],
       listed: files.length,
       hidden: 0,
+      ...(activeCommitFiles === undefined ? { loading: true } : {}),
       onJump: jumpTo,
       notes: new Map(),
       knownPaths: files.map((f) => f.path),
@@ -3069,7 +3090,10 @@ function Review() {
                     }
                     {...(layersSkipped !== undefined ? { skipped: layersSkipped } : {})}
                     {...(commitAsking
-                      ? {}
+                      ? {
+                          waitingOn:
+                            'The agent is layering commits. Ask for the steps once those layers are in.',
+                        }
                       : { onOutline: (ask?: LayersAskInput) => requestLayers(ask) })}
                     onInvite={() => setInviteOpen(true)}
                     presets={layerPresets}

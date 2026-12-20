@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChangesetSpec } from '../shared/types.js'
-import { listCommitMessages } from './commits.js'
+import { createCommitReconciler } from './commitReconcile.js'
+import { commitMessagesOf, followCommitLine, listCommitMessages } from './commits.js'
 import { DiffoDb } from './db.js'
 import { DeliveryQueue } from './delivery.js'
+import { listCommitShasAsync } from './git.js'
 import { createApp, startServer } from './index.js'
 import { buildCommitLayersPrompt } from './prompt.js'
 import { parseReview, ReviewStore } from './review.js'
@@ -225,7 +227,7 @@ describe('POST /api/review/layers with commits', () => {
 })
 
 describe('ReviewStore.reconcileCommitLayers', () => {
-  it('carries a commit’s layers across an amend that keeps the message, and drops a reworded one', async () => {
+  it('carries a commit’s layers across an amend that keeps the message, and keeps a reworded one’s aside', async () => {
     const { review, root, second } = setup()
     review.setCommitLayers([
       {
@@ -242,6 +244,39 @@ describe('ReviewStore.reconcileCommitLayers', () => {
 
     git(root, 'commit', '--amend', '-m', 'Resolve every weekday')
     review.reconcileCommitLayers(await listCommitMessages(root, SPEC))
+    expect(Object.keys(review.get().commitLayers ?? {})).toEqual([amended])
+  })
+
+  it('keeps the layers of a commit a reset took off the branch, and gives them back when it is made again', async () => {
+    const { review, root, second } = setup()
+    review.setCommitLayers([
+      {
+        sha: second,
+        items: [{ title: 'Weekdays', files: ['weekday.ts'] }],
+        message: { subject: 'Resolve weekdays' },
+      },
+    ])
+    git(root, 'reset', '--soft', 'HEAD~1')
+    review.reconcileCommitLayers(await listCommitMessages(root, SPEC), true)
+    expect(Object.keys(review.get().commitLayers ?? {})).toEqual([second])
+
+    writeFileSync(join(root, 'weekday.ts'), 'export const weekday = 3\n')
+    git(root, 'add', '-A')
+    git(root, 'commit', '-m', 'Resolve weekdays')
+    const again = git(root, 'rev-parse', 'HEAD').trim()
+    review.reconcileCommitLayers(await listCommitMessages(root, SPEC), true)
+    expect(Object.keys(review.get().commitLayers ?? {})).toEqual([again])
+  })
+
+  it('drops the uncommitted edits’ layers once the head moves, and only then', async () => {
+    const { review, root } = setup()
+    review.setCommitLayers([
+      { sha: 'uncommitted', items: [{ title: 'Edits', files: ['seed.ts'] }] },
+    ])
+    const listed = await listCommitMessages(root, SPEC)
+    review.reconcileCommitLayers(listed)
+    expect(Object.keys(review.get().commitLayers ?? {})).toEqual(['uncommitted'])
+    review.reconcileCommitLayers(listed, true)
     expect(review.get().commitLayers).toBeUndefined()
   })
 })
@@ -261,7 +296,7 @@ describe('ReviewStore.reconcileCommitLayers with a shared message', () => {
     git(root, 'add', '-A')
     git(root, 'commit', '-m', 'wip')
     review.reconcileCommitLayers(await listCommitMessages(root, SPEC))
-    expect(review.get().commitLayers).toBeUndefined()
+    expect(Object.keys(review.get().commitLayers ?? {})).toEqual([second])
   })
 })
 
@@ -328,7 +363,7 @@ describe('layering one commit', () => {
     })
     expect(await other.json()).toMatchObject({
       commitsOwed: [first],
-      note: expect.stringContaining(first),
+      note: expect.stringContaining(first.slice(0, 7)),
     })
     expect(queue.commitLayersRequest()).toEqual({ shas: [first], request: 'outlining' })
     await post(app, {
@@ -397,6 +432,35 @@ describe('layering one commit', () => {
     })
     expect(await res.json()).toMatchObject({ asked: false })
     expect(queue.commitLayersRequest()).toEqual({ shas: [first], request: 'queued' })
+  })
+
+  it('asks a new session at open for the commit an old session holds', async () => {
+    const { app, queue, first } = setup()
+    await layerCommit(app, first)
+    await poll(app)
+    const res = await app.request('/api/review/layers/request', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ atOpen: true }),
+    })
+    expect(await res.json()).toMatchObject({ asked: true })
+    expect(queue.layersAsk()).toEqual({ kind: 'commit', shas: [first] })
+    const payload = await poll(app)
+    expect(payload.kind).toBe('layers')
+    expect(payload.prompt).toContain(`"sha": "${first}"`)
+  })
+
+  it('is answered by a post that lands before the poll, and not delivered again', async () => {
+    const { app, queue, first } = setup()
+    await layerCommit(app, first)
+    const res = await post(app, {
+      commits: [
+        { sha: first, layers: [{ title: 'Parser', files: ['parse.ts', 'parse.test.ts'] }] },
+      ],
+    })
+    expect(await res.json()).not.toHaveProperty('commitsOwed')
+    expect(queue.commitLayersRequest()).toBeNull()
+    expect(queue.layersAsk()).toBeNull()
   })
 
   it.each([false, true])(
@@ -594,7 +658,7 @@ describe('layering all commits', () => {
     })
     expect(await partial.json()).toMatchObject({
       commitsOwed: [second],
-      note: expect.stringContaining(second),
+      note: expect.stringContaining(second.slice(0, 7)),
     })
     expect(queue.commitLayersRequest()).toEqual({ shas: [second], request: 'outlining' })
     const rest = await post(app, {
@@ -615,7 +679,7 @@ describe('layering all commits', () => {
         { sha: second, layers: [{ title: 'Weekdays', files: ['weekday.ts'] }] },
       ],
     })
-    expect(await res.json()).toMatchObject({ commitsOwed: [first, second] })
+    expect(await res.json()).not.toHaveProperty('commitsOwed')
     expect(queue.commitLayersRequest()).toEqual({ shas: [first, second], request: 'outlining' })
   })
 
@@ -835,5 +899,37 @@ describe('the server’s commit reconcile pass', () => {
     })
     expect(started.review.get().commitLayers?.[second]).toBeUndefined()
     expect(started.review.get().commitLayers?.[amended]?.items[0]?.title).toBe('Weekdays')
+  })
+})
+
+describe('the commit reconcile pass with only commit layers', () => {
+  it('lists the commits’ messages only when the branch’s shas changed', async () => {
+    const { review, root, second } = setup()
+    review.setCommitLayers([
+      {
+        sha: second,
+        items: [{ title: 'Weekdays', files: ['weekday.ts'] }],
+        message: { subject: 'Resolve weekdays' },
+      },
+    ])
+    let listed = 0
+    const reconciler = createCommitReconciler(root, SPEC, review, () => {}, {
+      listMessages: async (r, spec) => {
+        listed++
+        return listCommitMessages(r, spec)
+      },
+      listShas: listCommitShasAsync,
+      messagesOf: commitMessagesOf,
+      follow: followCommitLine,
+    })
+    await reconciler.run()
+    await reconciler.run()
+    expect(listed).toBe(1)
+    writeFileSync(join(root, 'weekday.ts'), 'export const weekday = 2\n')
+    git(root, 'commit', '-qa', '--amend', '--no-edit')
+    const amended = git(root, 'rev-parse', 'HEAD').trim()
+    await reconciler.run()
+    expect(listed).toBe(2)
+    expect(Object.keys(review.get().commitLayers ?? {})).toEqual([amended])
   })
 })

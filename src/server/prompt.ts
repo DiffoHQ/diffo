@@ -495,7 +495,7 @@ export function commitLayersIncompleteStep(
 }
 
 export function commitLayersOwedStep(owed: readonly string[]): string {
-  return `The reviewer asked for the layers of more commits, and the ask stands until each has them. Post the layers of ${owed.join(', ')} under "commits" with \`${CLI_COMMANDS.layers}\` next, before anything else.`
+  return `The reviewer asked for the layers of more commits, and the ask stands until each has them. Post the layers of the ${owed.length} commit${owed.length === 1 ? '' : 's'} in commitsOwed (${owed.map((sha) => sha.slice(0, 7)).join(', ')}) under "commits" with \`${CLI_COMMANDS.layers}\` next, before anything else.`
 }
 
 /** The refusal of an outline that claims a changed line in two layers. */

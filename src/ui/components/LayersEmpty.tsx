@@ -44,6 +44,7 @@ export type LayersEmptyState = 'quiet' | 'queued' | 'outlining' | 'stalled' | 'n
 export function LayersEmpty({
   state,
   onOutline,
+  waitingOn,
   onInvite,
   presets,
   defaultPreset = AGENT_PICKS,
@@ -61,6 +62,8 @@ export function LayersEmpty({
   /** Ask for the layers: what to layer by, and a note for this change. With
    * no presets to pick from, nothing is sent and the default applies. */
   onOutline?: (ask?: LayersAskInput) => void
+  /** Why there is no asking now, said under the disabled button. */
+  waitingOn?: string
   onInvite?: () => void
   /** The presets that are on, each with its one line. Absent, the picker is
    * not shown. */
@@ -225,6 +228,7 @@ export function LayersEmpty({
               <Icon name="list" size="sm" />
               {skipped ? 'Ask for layers anyway' : 'Ask the agent for layers'}
             </button>
+            {!onOutline && waitingOn && <p className="ch-empty-note">{waitingOn}</p>}
             {presets && onOutline && (
               <button
                 type="button"

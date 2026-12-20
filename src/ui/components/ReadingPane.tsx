@@ -162,6 +162,8 @@ export interface LayerView {
   listed: number
   /** Of those, how many `Hide tests` is keeping off the pane. */
   hidden: number
+  /** The files are still on their way: a commit whose own diff is loading. */
+  loading?: boolean
   /** A `path` / `path:line` reference in the summary was clicked. */
   onJump: (path: string, line: number | null) => void
   /** Per-file notes for the file headers — the agent's, or a site count on a
@@ -467,7 +469,10 @@ function LayerHead({
                   ))}
                 </div>
               )}
-              {emptied && layer.listed === 0 && (
+              {emptied && layer.loading && (
+                <div className="ch-head-empty">Loading this commit's diff…</div>
+              )}
+              {emptied && !layer.loading && layer.listed === 0 && (
                 <div className="ch-head-empty">
                   Nothing this layer lists is in the changeset right now. Move on with{' '}
                   <span className="kbd">]</span>.
