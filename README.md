@@ -55,6 +55,14 @@ machine, and nothing needs to be committed or pushed first. A pull request needs
 machine is two small anonymous usage events per review, [listed in full](https://diffohq.github.io/diffo/telemetry)
 and off with `diffo telemetry off`.
 
+In Claude Code you can install it as a plugin instead; turn on auto-update for the diffo
+marketplace in `/plugin` to keep it current:
+
+```text
+/plugin marketplace add DiffoHQ/diffo
+/plugin install diffo@diffo
+```
+
 New here? [**Your first review, end to end**](https://diffohq.github.io/diffo/tutorial) takes about five minutes.
 
 ## Review the paths that matter

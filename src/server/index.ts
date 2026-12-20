@@ -93,11 +93,11 @@ import {
 import { type ChangesetSpec, type FileChange, type PrInfo, UNCOMMITTED } from '../shared/types.js'
 import { normalizeVoice, VOICE_MAX } from '../shared/voice.js'
 import { VERSION } from '../version.js'
+import { createCommitReconciler } from './commitReconcile.js'
 import {
   getCommitChangeset,
   getCommitMessage,
   isListedCommit,
-  listCommitMessages,
   listCommits,
   withGitSlot,
 } from './commits.js'
@@ -1074,7 +1074,10 @@ export function createApp(
     const placed =
       commitFiles && anchor.kind === 'hunk'
         ? findHunk(store!.get().files, anchor.hunkId)
-          ? translateHunkAnchor(anchor, commitFiles, store!.get().files)
+          ? {
+              ...translateHunkAnchor(anchor, commitFiles, store!.get().files),
+              fromCommit: body.commit as string,
+            }
           : // The hunk is that commit's alone: the line keeps its numbering and
             // says whose, so nothing later reads it as the full diff's.
             { ...anchor, commit: body.commit as string }
@@ -1262,9 +1265,9 @@ export function createApp(
     const stepsPosted = parsed.post.items.length > 0
     // A post before the first poll answers the open's ask all the same.
     if (stepsPosted) queue?.adoptParkedAtOpen()
+    const postedShas = new Set(commitPosts.map((p) => p.sha))
     const standing = queue?.peekLayersAsk() ?? null
     const commitAsk = standing?.kind === 'commit' ? standing : null
-    const postedShas = new Set(commitPosts.map((p) => p.sha))
     const answersCommit = commitAsk?.shas.some((sha) => postedShas.has(sha)) ?? false
     // The note is the reviewer's, never the agent's: it comes from the ask this
     // post answers. A post nobody asked for keeps the one the layers had, and
@@ -4005,20 +4008,8 @@ export function startServer(options: ServerContext & { port: number }) {
   // knows the branch's commits, so this runs after the hunk pass, and only when
   // there is a commit thread to move.
   // A later change's listing wins: an earlier one that lands after it is stale.
-  let commitPass = 0
-  const reconcileCommits = () => {
-    const state = review.get()
-    const onCommit = state.threads.some((t) => t.anchor.kind === 'commit')
-    if (!state.commitLayers && !onCommit) return
-    const pass = ++commitPass
-    void listCommitMessages(options.root, options.spec)
-      .then((listed) => {
-        if (pass !== commitPass) return
-        review.reconcileCommits(listed)
-        review.reconcileCommitLayers(listed)
-      })
-      .catch((err: Error) => log(`commit threads not reconciled: ${err.message}`))
-  }
+  const commitReconciler = createCommitReconciler(options.root, options.spec, review, log)
+  const reconcileCommits = commitReconciler.schedule
   const unsubscribeReconcile = store.subscribe((changeset) => {
     // A checkout under a running server is a change of work: swap to that branch's
     // review before reconciling, or new hunks meet the old branch's threads.

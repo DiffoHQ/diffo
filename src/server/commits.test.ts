@@ -159,7 +159,7 @@ describe('a comment made on a commit', () => {
     expect(without.codeContext).toBeNull()
   })
 
-  it('renumbers the line into the full diff when a later commit grew the file above it', async () => {
+  it('renumbers the line into the full diff when a later commit grew the file above it, and keeps the commit', async () => {
     const repo = tempRepo()
     const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`)
     write(repo, 'a.ts', `${lines.join('\n')}\n`)
@@ -192,7 +192,12 @@ describe('a comment made on a commit', () => {
       }),
     })
     const thread = (await res.json()) as ReviewThread
-    expect(thread.anchor).toMatchObject({ kind: 'hunk', hunkId: hunk.id, line: 17 })
+    expect(thread.anchor).toMatchObject({
+      kind: 'hunk',
+      hunkId: hunk.id,
+      line: 17,
+      fromCommit: commits[0]!.sha,
+    })
     expect(thread.anchor).not.toHaveProperty('commit')
     expect(thread.codeContext).toContain('+LINE 15')
   })
@@ -288,6 +293,49 @@ describe('a commit thread across a rebase or a reword', () => {
     expect(commits[0]!.sha).not.toBe(sha)
     expect(now().anchor).toEqual({ kind: 'commit', sha: commits[0]!.sha, subject: 'shout two' })
     expect(now().codeChanged).toBe(false)
+  })
+
+  it('matches the message with its outer whitespace trimmed', async () => {
+    const repo = featureRepo()
+    const dbDir = `${repo}-db`
+    cleanups.push(dbDir)
+    const review = new ReviewStore(repo, new DiffoDb(join(dbDir, 'diffo.db')), BRANCH)
+    const { commits } = await listCommits(repo, BRANCH)
+    const thread = review.createThread(
+      { kind: 'commit', sha: commits[0]!.sha, subject: 'shout two' },
+      'say why, not what',
+      {
+        codeContext: null,
+        anchoredCommit: { subject: 'shout two ', body: '\nBecause it matters.\n\n' },
+      },
+    )
+    git(repo, 'checkout', '-q', 'main')
+    write(repo, 'c.ts', 'main moved on\n')
+    commitAll(repo, 'main moves')
+    git(repo, 'checkout', '-q', 'feature')
+    git(repo, 'rebase', '-q', 'main')
+
+    review.reconcileCommits(await listCommitMessages(repo, BRANCH))
+    const moved = (await listCommits(repo, BRANCH)).commits[0]!.sha
+    const now = review.get().threads.find((t) => t.id === thread.id)!
+    expect(now.anchor).toMatchObject({ sha: moved })
+    expect(now.codeChanged).toBe(false)
+  })
+
+  it('stays put when two commits on the branch have its message', async () => {
+    const repo = featureRepo()
+    const { sha, reconcile, now } = await onFirstCommit(repo)
+    write(repo, 'd.ts', 'again\n')
+    commitAll(repo, 'shout two\n\nBecause it matters.')
+    git(repo, 'checkout', '-q', 'main')
+    write(repo, 'c.ts', 'main moved on\n')
+    commitAll(repo, 'main moves')
+    git(repo, 'checkout', '-q', 'feature')
+    git(repo, 'rebase', '-q', 'main')
+
+    await reconcile()
+    expect(now().anchor).toMatchObject({ sha })
+    expect(now().codeChanged).toBe(true)
   })
 
   it('a reword leaves an open thread behind, on the server as in the UI', async () => {

@@ -22,6 +22,35 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
   names a commit replaces only that commit's layers, and leaves the steps and
   the "layers would help" nudge as they are. A rebase or an amend that keeps
   the message carries a commit's layers to the new commit.
+- **Comments stay in their commit.** In the Commits view, a comment on a line
+  shows only in the commit that changed that line, and a comment made while
+  reading a commit stays in that commit. Before, a comment showed in every
+  commit that touched its file. After a rebase or an amend, a comment on a
+  commit's line follows the commit, the way a pull request's comments follow
+  its diff: its line is moved through `git diff` from the old commit to the
+  new one. When its lines themselves changed, it stays outdated on its file,
+  in the new commit only; if the new commit no longer changes that file, it
+  reads on the Files tab. The commit is found by its message, or by its subject alone when
+  only the body changed and no other commit has that subject.
+
+### Changed
+
+- **A comment on a commit message matches the message trimmed.** After a
+  rebase or an amend, a comment on a commit's message follows the commit whose
+  message is the same with its outer whitespace trimmed; before, a trailing
+  newline or space was enough to lose it. When two commits on the branch have
+  that message, the comment no longer moves to the first of them: it stays
+  where it is, among the comments the changeset left behind.
+
+## [0.41.0] — 2026-12-16
+
+### Added
+
+- **Claude Code plugin marketplace.** `/plugin marketplace add DiffoHQ/diffo`, then
+  `/plugin install diffo@diffo`, installs the skill, and Claude Code can keep it
+  updated. If you installed the skill with `diffo setup` or `npx skills add`,
+  delete `~/.claude/skills/diffo` after installing the plugin, so you don't have
+  the skill twice.
 
 ## [0.40.0] — 2026-12-10
 
@@ -1509,7 +1538,8 @@ shipped in it, written as a starting point rather than a history.
 - **Guided reading** — splitting a large change into an ordered sequence of small,
   reviewable sections — is designed but not built.
 
-[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.40.0...HEAD
+[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.41.0...HEAD
+[0.41.0]: https://github.com/DiffoHQ/diffo/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/DiffoHQ/diffo/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/DiffoHQ/diffo/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/DiffoHQ/diffo/compare/v0.37.0...v0.38.0
