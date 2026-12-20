@@ -38,6 +38,8 @@ import {
   ackStep,
   CHECKOUT_ROOT,
   CLI_COMMANDS,
+  commitLayersIncompleteStep,
+  commitLayersOwedStep,
   doctrineFor,
   guideInherit,
   guideNudge,
@@ -1241,13 +1243,14 @@ if (command.kind === 'layers') {
   }
   const parsed = parseLayersPost(raw)
   if (!parsed.ok) fail(`layers: ${parsed.error}`)
-  const { items, preset, draft } = parsed.post
-  const art = artifactPreflight(
-    'layers',
-    items.map((l) => l.summary ?? ''),
-  )
+  const { items, commits: commitPosts, preset, draft } = parsed.post
+  const art = artifactPreflight('layers', [
+    ...items.map((l) => l.summary ?? ''),
+    ...(commitPosts ?? []).flatMap((c) => c.items.map((l) => l.summary ?? '')),
+  ])
   const { status, body } = await postJson(port, '/api/review/layers', {
-    items,
+    ...(items.length > 0 || !commitPosts ? { items } : {}),
+    ...(commitPosts ? { commits: commitPosts.map((c) => ({ sha: c.sha, layers: c.items })) } : {}),
     ...(preset ? { preset } : {}),
     ...(draft ? { draft } : {}),
   })
@@ -1258,22 +1261,40 @@ if (command.kind === 'layers') {
   const {
     layers,
     uncovered = [],
+    commits = [],
+    commitsOwed = [],
     note,
-  } = body as { layers: Layers; uncovered?: UncoveredRef[]; note?: string }
+  } = body as {
+    layers?: Layers
+    uncovered?: UncoveredRef[]
+    commits?: { sha: string; layers: number; uncovered: UncoveredRef[] }[]
+    commitsOwed?: string[]
+    note?: string
+  }
+  const commitGaps = commits.some((c) => c.uncovered.length > 0)
+  const gapStep =
+    uncovered.length > 0
+      ? layersIncompleteStep(uncovered)
+      : commitGaps
+        ? commitLayersIncompleteStep(commits)
+        : null
+  const owedStep = commitsOwed.length > 0 ? commitLayersOwedStep(commitsOwed) : null
   console.log(
     JSON.stringify({
       ok: true,
-      layers: layers.items.length,
+      ...(layers ? { layers: layers.items.length } : {}),
+      ...(commits.length > 0 ? { commits } : {}),
       ...art,
       ...(uncovered.length > 0 ? { uncovered } : {}),
+      ...(commitsOwed.length > 0 ? { commitsOwed } : {}),
       ...(note ? { note } : {}),
       ...(draft ? { draft: true } : {}),
       next_step: ackStep(
         draft
           ? ACK_NEXT_STEP.layersDraft
-          : uncovered.length === 0
-            ? ACK_NEXT_STEP.layers
-            : layersIncompleteStep(uncovered),
+          : gapStep || owedStep
+            ? [gapStep, owedStep].filter((step) => step !== null).join(' ')
+            : ACK_NEXT_STEP.layers,
         await agentState(port),
       ),
     }),

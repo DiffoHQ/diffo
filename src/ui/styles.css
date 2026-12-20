@@ -8736,6 +8736,26 @@ button.sym-def:focus-visible .sym-pv-open {
   margin: 0 0 4px 27px;
 }
 
+.ch-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 4px 23px;
+}
+
+.row-layering {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.row-layering:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 /* The derived trailing layer — attention, not accent: it is the agent's doing,
    not the reviewer's. */
 .row-layer-since .row-base {
@@ -12165,6 +12185,12 @@ span.elsewhere-go {
 .lr-head-row > .src-seg-rail {
   flex: none;
   margin: 0 auto 0 var(--s-3);
+}
+
+/* Layer all keeps to the end of the commits' head row. */
+.lr-head-row > .lr-layer-all {
+  flex: none;
+  margin-left: auto;
 }
 
 /* The title takes the row; the "more" and the fold keep to its end. */
@@ -16967,4 +16993,31 @@ button.agents-row-open {
   .cmap-tile {
     transition: none;
   }
+}
+
+/* A layered commit's Layers / Files pills, under its row. */
+.cr-view {
+  display: flex;
+  gap: var(--s-1);
+  padding: 2px 0 var(--s-1) 28px;
+}
+.cr-view-pill {
+  font: inherit;
+  font-size: var(--t-12);
+  padding: 1px 9px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.cr-view-pill:hover {
+  background: var(--fill);
+}
+.cr-view-on,
+.cr-view-on:hover {
+  background: var(--fill-2);
+  border-color: var(--fill-2);
+  color: var(--ink);
+  font-weight: 600;
 }

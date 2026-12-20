@@ -18,9 +18,11 @@ import {
 import { briefProblem, briefWords } from '../shared/brief.js'
 import { COVERAGE_LIST_MAX, coverageGate } from '../shared/coverage.js'
 import {
+  claimsOf,
   describeUncovered,
   formatSpan,
   hunkHeadSpan,
+  type LayerInput,
   parseLayersPost,
   parseSuggestReason,
   sharedByLayers,
@@ -41,6 +43,7 @@ import {
 import { answerText, liveQuestions, parseAnswers, parseQuestions } from '../shared/questions.js'
 import {
   type Anchor,
+  type AnchoredCommit,
   askedBy,
   type Coverage,
   type DraftOrigin,
@@ -87,7 +90,7 @@ import {
   type ReviewerSet,
   ROLE_MESSAGE_MAX,
 } from '../shared/roles.js'
-import type { ChangesetSpec, PrInfo } from '../shared/types.js'
+import { type ChangesetSpec, type FileChange, type PrInfo, UNCOMMITTED } from '../shared/types.js'
 import { normalizeVoice, VOICE_MAX } from '../shared/voice.js'
 import { VERSION } from '../version.js'
 import { createCommitReconciler } from './commitReconcile.js'
@@ -135,10 +138,12 @@ import { removeWorktree } from './pr/worktree.js'
 import { DELETED, PresetStore } from './presets.js'
 import {
   type AgentState,
+  type AskCommit,
   answeredByAgent,
   buildArtifactsPrompt,
   buildClearedPrompt,
   buildCoalescedPrompt,
+  buildCommitLayersPrompt,
   buildConnectAsk,
   buildFinishPrompt,
   buildLayersAddPrompt,
@@ -1173,7 +1178,13 @@ export function createApp(
       // Only the open's own ask under "When it helps" leaves the call to the
       // agent: the reviewer's ask, or "Always", wants layers.
       const asked = queue?.peekLayersAsk()
-      if (!asked || asked.kind === 'add' || asked.kind === 'own' || asked.atOpen !== 'auto') {
+      if (
+        !asked ||
+        asked.kind === 'add' ||
+        asked.kind === 'own' ||
+        asked.kind === 'commit' ||
+        asked.atOpen !== 'auto'
+      ) {
         return c.json(
           {
             error:
@@ -1187,13 +1198,12 @@ export function createApp(
       queue?.layersPosted()
       return c.json({ skipped: true })
     }
-    // A post before the first poll answers the open's ask all the same.
-    queue?.adoptParkedAtOpen()
     // The body is the CLI's `{ items, preset? }`; the shared parser reads the
     // agent's own `{ layers, preset? }`, so the list is handed over under its
     // name.
     const parsed = parseLayersPost({
-      layers: body?.items,
+      ...(body?.items !== undefined || body?.commits === undefined ? { layers: body?.items } : {}),
+      ...(body?.commits !== undefined ? { commits: body.commits } : {}),
       ...(body?.preset !== undefined ? { preset: body.preset } : {}),
       ...(body?.draft !== undefined ? { draft: body.draft } : {}),
     })
@@ -1201,6 +1211,65 @@ export function createApp(
     const files = store?.get().files ?? []
     const shared = sharedByLayers(parsed.post.items, files)
     if (shared.length > 0) return c.json({ error: layersSharedError(shared) }, 400)
+    const commitPosts: {
+      sha: string
+      items: LayerInput[]
+      files: FileChange[]
+      message?: AnchoredCommit
+    }[] = []
+    for (const entry of parsed.post.commits ?? []) {
+      let commit: Awaited<ReturnType<typeof getCommitChangeset>>
+      try {
+        commit = await getCommitChangeset(ctx.root, ctx.spec, entry.sha)
+      } catch (err) {
+        return c.json(
+          { error: `commit ${entry.sha.slice(0, 7)}: git failed: ${(err as Error).message}` },
+          500,
+        )
+      }
+      if (!commit) {
+        return c.json(
+          { error: `commit ${entry.sha.slice(0, 7)}: not one of this changeset's commits` },
+          400,
+        )
+      }
+      if (entry.sha !== UNCOMMITTED) {
+        const paths = new Set(
+          commit.files.flatMap((f) => (f.oldPath ? [f.path, f.oldPath] : [f.path])),
+        )
+        const outside = [
+          ...new Set(entry.items.flatMap((l) => claimsOf(l).map((claim) => claim.path))),
+        ].filter((path) => !paths.has(path))
+        if (outside.length > 0) {
+          return c.json(
+            {
+              error: `commit ${entry.sha.slice(0, 7)}: not in this commit's diff: ${outside.join(', ')}`,
+            },
+            400,
+          )
+        }
+      }
+      const overlap = sharedByLayers(entry.items, commit.files)
+      if (overlap.length > 0) {
+        return c.json(
+          { error: `commit ${entry.sha.slice(0, 7)}: ${layersSharedError(overlap)}` },
+          400,
+        )
+      }
+      const message =
+        entry.sha === UNCOMMITTED
+          ? null
+          : await getCommitMessage(ctx.root, ctx.spec, entry.sha).catch(() => null)
+      commitPosts.push({ ...entry, files: commit.files, ...(message ? { message } : {}) })
+    }
+    const stepsPosted = parsed.post.items.length > 0
+    // A post before the first poll answers the open's ask all the same.
+    if (stepsPosted) queue?.adoptParkedAtOpen()
+    const postedShas = new Set(commitPosts.map((p) => p.sha))
+    if (postedShas.size > 0) queue?.adoptParkedCommitAsk(postedShas)
+    const standing = queue?.peekLayersAsk() ?? null
+    const commitAsk = standing?.kind === 'commit' ? standing : null
+    const answersCommit = commitAsk?.shas.some((sha) => postedShas.has(sha)) ?? false
     // The note is the reviewer's, never the agent's: it comes from the ask this
     // post answers. A post nobody asked for keeps the one the layers had, and
     // layers asked for in the reviewer's own words alone follow no preset.
@@ -1209,9 +1278,38 @@ export function createApp(
     // A draft answers nothing yet: the ask stands until the full post, and
     // only lends the draft its note and preset.
     const draft = parsed.post.draft === true
-    const asked = (draft ? queue?.peekLayersAsk() : queue?.takeLayersAsk()) ?? null
+    const asked =
+      !stepsPosted || commitAsk !== null
+        ? null
+        : ((draft ? queue?.peekLayersAsk() : queue?.takeLayersAsk()) ?? null)
+    // A commits ask is answered once every asked commit still on the branch
+    // has its layers; a post that leaves some out keeps the ask on them.
+    // Another post or a poll may narrow the ask while the branch is read, so
+    // what is owed comes from the ask as it stands after that.
+    let commitsOwed: string[] = []
+    let answered = answersCommit
+    if (commitAsk && answersCommit && !draft) {
+      const listed = await listCommits(ctx.root, ctx.spec).catch(() => null)
+      const onBranch = listed ? new Set(listed.commits.map((c) => c.sha)) : null
+      const current = queue?.peekLayersAsk() ?? null
+      if (current?.kind !== 'commit') {
+        answered = false
+      } else {
+        commitsOwed = current.shas.filter(
+          (sha) => !postedShas.has(sha) && (onBranch === null || onBranch.has(sha)),
+        )
+        if (commitsOwed.length === 0) queue?.takeLayersAsk()
+        else queue?.narrowCommitAsk(current, commitsOwed)
+      }
+    } else {
+      // A draft owes its own commits' full post, not a second mention of them.
+      const current = queue?.peekLayersAsk() ?? null
+      if (current?.kind === 'commit')
+        commitsOwed = draft ? current.shas.filter((sha) => !postedShas.has(sha)) : current.shas
+    }
+    const stepsOwed = !stepsPosted && standing !== null && commitAsk === null
     const prior = review.get().layers
-    const kept = asked === null || asked.kind === 'add'
+    const kept = asked === null || asked.kind === 'add' || asked.kind === 'commit'
     const note = kept ? prior?.note : asked.note
     // A preset the reviewer does not have — an id the agent got wrong, or one
     // deleted while it was layering — has no name to head the layers with:
@@ -1220,25 +1318,46 @@ export function createApp(
     const named = sent && findPreset(presetSettings(), sent.id) ? sent : undefined
     const preset =
       asked?.kind === 'own' ? undefined : asked?.kind === 'add' ? (prior?.preset ?? named) : named
-    const layers = review.setLayers(parsed.post.items, {
-      ...(preset ? { preset } : {}),
-      ...(note ? { note } : {}),
-      draft,
-    })
+    const layers = stepsPosted
+      ? review.setLayers(parsed.post.items, {
+          ...(preset ? { preset } : {}),
+          ...(note ? { note } : {}),
+          draft,
+        })
+      : null
+    if (commitPosts.length > 0) review.setCommitLayers(commitPosts, draft)
+    const commitsAck = commitPosts.map((p) => ({
+      sha: p.sha,
+      layers: p.items.length,
+      uncovered: uncoveredByLayers(p.items, p.files).map(describeUncovered),
+    }))
     // The post answers a standing request, if there was one: "Outlining…" gives
     // way to the outline, and the agent is back in the re-poll grace. A draft
     // only restarts the stall clock: the full post is still owed.
-    if (draft) queue?.layersDrafted()
-    else queue?.layersPosted()
+    if ((stepsPosted && commitAsk === null) || answered) {
+      if (draft || commitsOwed.length > 0) queue?.layersDrafted()
+      else queue?.layersPosted()
+    }
     // Gaps don't refuse the post: the changeset can move while the agent
     // outlines. The agent hears them in the ack and re-posts; until then the
     // reviewer reads them in the trailing layer.
     return c.json({
-      layers,
-      uncovered: uncoveredByLayers(layers.items, files).map(describeUncovered),
-      ...(sent && !named && asked?.kind !== 'own'
-        ? { note: `no layers preset "${sent.id}": posted as following none` }
-        : {}),
+      ...(layers
+        ? { layers, uncovered: uncoveredByLayers(layers.items, files).map(describeUncovered) }
+        : { uncovered: [] }),
+      ...(commitsAck.length > 0 ? { commits: commitsAck } : {}),
+      ...(commitsOwed.length > 0
+        ? {
+            commitsOwed,
+            note: `the reviewer asked for the layers of ${commitsOwed.length} more commit${commitsOwed.length === 1 ? '' : 's'}: post the layers of each sha in commitsOwed too (${commitsOwed.map((sha) => sha.slice(0, 7)).join(', ')})`,
+          }
+        : stepsOwed
+          ? {
+              note: 'the reviewer asked for layers: a post with only commits does not answer that ask; post the steps too',
+            }
+          : sent && !named && asked?.kind !== 'own'
+            ? { note: `no layers preset "${sent.id}": posted as following none` }
+            : {}),
     })
   })
 
@@ -1249,7 +1368,27 @@ export function createApp(
   /** The poll's words for a layers ask: the whole doctrine for a split, or,
    * when the ask is only to add what is outside the layers there, the layers
    * as they stand and what to place in them. */
-  const layersPrompt = (ask: LayersAsk): string => {
+  const commitAskOf = async (sha: string): Promise<AskCommit | null> => {
+    let commit: Awaited<ReturnType<typeof getCommitChangeset>>
+    try {
+      commit = await getCommitChangeset(ctx.root, ctx.spec, sha)
+    } catch {
+      return { sha, subject: '', files: [] }
+    }
+    if (!commit) return null
+    const message =
+      sha === UNCOMMITTED ? null : await getCommitMessage(ctx.root, ctx.spec, sha).catch(() => null)
+    return { sha, subject: message?.subject ?? '', files: commit.files }
+  }
+
+  const commitLayersPrompt = (shas: readonly string[], commits: readonly AskCommit[]): string =>
+    commits.length > 0
+      ? buildCommitLayersPrompt({ repo: repoInfo(), changeset: store?.get() ?? null }, commits)
+      : shas.length === 1
+        ? `The reviewer asked you to layer commit ${shas[0]!.slice(0, 7)}, but it is no longer one of this changeset's commits: post nothing, and go back to listening.`
+        : `The reviewer asked you to layer ${shas.length} commits, but none of them is still one of this changeset's commits: post nothing, and go back to listening.`
+
+  const layersPrompt = (ask: Exclude<LayersAsk, { kind: 'commit' }>): string => {
     const ctx = { repo: repoInfo(), changeset: store?.get() ?? null }
     const layers = review?.get().layers
     if (ask.kind === 'add') {
@@ -1299,6 +1438,15 @@ export function createApp(
     // preset, else the reviewer's default.
     if (body?.atOpen === true) {
       const mode = layersAtOpen(settings)
+      // A commits ask the reviewer made still stands for a new session: one
+      // that a past session holds is asked again, whatever the at-open mode,
+      // so neither it nor the steps ask waits on a dead session to stall.
+      const commitRequest = queue.commitLayersRequest()
+      const held = queue.peekLayersAsk()
+      if (commitRequest && commitRequest.request !== 'queued' && held?.kind === 'commit') {
+        queue.enqueueLayers(held)
+        return c.json({ ok: true, asked: true, atOpen: mode, request: queue.layersRequest() })
+      }
       const state = review.get()
       const request = queue.layersRequest()
       if (
@@ -1306,7 +1454,8 @@ export function createApp(
         (state.layers !== undefined && !state.layers.draft) ||
         state.layersSkipped !== undefined ||
         (store?.get().files.length ?? 0) === 0 ||
-        request === 'queued'
+        request === 'queued' ||
+        queue.commitAskStanding()
       ) {
         return c.json({ ok: true, asked: false, atOpen: mode, request })
       }
@@ -1357,6 +1506,12 @@ export function createApp(
       ask = { kind: 'preset', id: preset.id, ...withNote }
       kind = preset.builtIn ? 'built-in' : 'custom'
     }
+    if (queue.commitAskStanding()) {
+      return c.json(
+        { error: 'the agent is layering a commit; ask again once those layers are posted' },
+        409,
+      )
+    }
     // A click while an ask is already on its way replaces the ask; one over a
     // stalled outline is a new one (enqueueLayers withdraws the stalled one).
     const before = queue.layersRequest()
@@ -1376,6 +1531,76 @@ export function createApp(
     return c.json({ ok: true, request: queue.layersRequest(), presence: queue.presence() })
   })
 
+  // The reviewer pressed "Layer this commit" in the Commits view, or "Layer
+  // all" (every commit without layers yet): one ask for those commits rides
+  // the layers slot to the next poll. Not while the steps or another commits
+  // ask are on their way: the agent answers one layers ask at a time.
+  app.post('/api/review/layers/commit', async (c) => {
+    if (!review || !queue) return c.json({ error: 'review unavailable' }, 503)
+    const body = (await c.req.json().catch(() => null)) as {
+      sha?: unknown
+      shas?: unknown
+      all?: unknown
+    } | null
+    const again: unknown[] | null = Array.isArray(body?.shas) ? body.shas : null
+    const all = body?.all === true || again !== null
+    const sha = typeof body?.sha === 'string' ? body.sha : ''
+    if (!all && sha !== UNCOMMITTED && !/^[0-9a-f]{40}$/.test(sha)) {
+      return c.json(
+        { error: 'a "sha" names the commit to layer, "shas" the commits, or "all": true' },
+        400,
+      )
+    }
+    const request = queue.layersRequest()
+    if (request === 'queued' || request === 'outlining' || queue.commitAskStanding()) {
+      return c.json(
+        { error: 'the agent is on its way to the layers; ask again once they are posted' },
+        409,
+      )
+    }
+    const state = review.get()
+    const layered = (s: string) => (state.commitLayers?.[s]?.items.length ?? 0) > 0
+    let shas: string[]
+    if (all) {
+      const listed = await listCommits(ctx.root, ctx.spec).catch(() => null)
+      shas = (listed?.commits ?? [])
+        .filter(
+          (commit) =>
+            (again ? again.includes(commit.sha) : commit.stats.files > 0) && !layered(commit.sha),
+        )
+        .map((commit) => commit.sha)
+      if (shas.length === 0) {
+        return c.json(
+          {
+            error: again
+              ? "none of these commits is still one of this changeset's commits without layers"
+              : 'every commit has its layers',
+          },
+          400,
+        )
+      }
+    } else {
+      const commit = await getCommitChangeset(ctx.root, ctx.spec, sha).catch(() => null)
+      if (!commit) {
+        return c.json(
+          { error: `commit ${sha.slice(0, 7)}: not one of this changeset's commits` },
+          400,
+        )
+      }
+      shas = [sha]
+    }
+    queue.enqueueLayers({ kind: 'commit', shas })
+    ctx.telemetry?.layersRequested({
+      kind: reviewKind(),
+      suggested: false,
+      refresh: again !== null || (!all && layered(sha)),
+      preset: all ? 'commits' : 'commit',
+      note: false,
+      ...(all ? { commits: shas.length } : {}),
+    })
+    return c.json({ ok: true, request: queue.commitLayersRequest(), presence: queue.presence() })
+  })
+
   // The reviewer removed the outline: the Layers tab goes back to its empty
   // state, with the offer to ask for one. An ask still on its way is dropped
   // with it — the reviewer just said they do not want the layers.
@@ -1383,7 +1608,7 @@ export function createApp(
     if (!review) return c.json({ error: 'review unavailable' }, 503)
     const removed = review.removeLayers()
     const asked = queue ? queue.layersRequest() !== null : false
-    queue?.dropLayers()
+    if (queue?.commitLayersRequest() == null) queue?.dropLayers()
     // The reviewer said they do not want them — the layers there, or the ones
     // on their way: no later open asks again, and the tab says so, with the
     // way to ask.
@@ -1976,9 +2201,12 @@ export function createApp(
   // conversation — never the agent's, whatever route asks — and this is the one
   // place that rule is applied on the way to a prompt.
   const activeThreads = (threads: ReviewThread[]): ReviewThread[] =>
-    threadsInChangeset(store?.get().files ?? [], threads, review?.get().layers).active.filter(
-      (t) => !isPublic(t),
-    )
+    threadsInChangeset(
+      store?.get().files ?? [],
+      threads,
+      review?.get().layers,
+      review?.get().commitLayers,
+    ).active.filter((t) => !isPublic(t))
 
   // Finish speaks for the reviewer, so it must never flush a thread that is still
   // purely the agent's voice — those wait for a reply or a resolution.
@@ -2164,7 +2392,7 @@ export function createApp(
     })
   })
 
-  const pollPayload = (snapshot: Snapshot) => {
+  const pollPayload = (snapshot: Snapshot, commitAsks: readonly AskCommit[] = []) => {
     const threads = review?.get().threads ?? []
     // A session that already got the full reply protocol gets the compact form:
     // re-shipping the full text with every delivery was the loop's largest
@@ -2175,7 +2403,10 @@ export function createApp(
         status: 'feedback' as const,
         kind: 'layers' as const,
         threadIds: [] as string[],
-        prompt: layersPrompt(snapshot.ask),
+        prompt:
+          snapshot.ask.kind === 'commit'
+            ? commitLayersPrompt(snapshot.ask.shas, commitAsks)
+            : layersPrompt(snapshot.ask),
       }
     }
     if (snapshot.kind === 'preset') {
@@ -2491,7 +2722,17 @@ export function createApp(
           }
           const snapshot = queue.take()
           if (!snapshot) continue
-          const inner = pollPayload(snapshot)
+          const commitAsk =
+            snapshot.kind === 'layers' && snapshot.ask.kind === 'commit' ? snapshot.ask : null
+          const askedShas = commitAsk?.shas ?? null
+          const commitAsks =
+            askedShas === null
+              ? []
+              : (await Promise.all(askedShas.map(commitAskOf))).filter(
+                  (commit): commit is AskCommit => commit !== null,
+                )
+          const askGone = askedShas !== null && commitAsks.length === 0
+          const inner = pollPayload(snapshot, commitAsks)
           // What was handed over before this and is still unanswered rides
           // every payload, so the agent is never more than one poll away from
           // seeing what it owes.
@@ -2499,10 +2740,14 @@ export function createApp(
           const payload = {
             ...inner,
             ...(owed.length > 0 ? { owed } : {}),
-            next_step: nextStepFor(inner.kind, inner.threadIds.length, {
-              owed: owed.length,
-              midWork: queue.owed().length > 0,
-            }),
+            ...(askGone
+              ? {}
+              : {
+                  next_step: nextStepFor(inner.kind, inner.threadIds.length, {
+                    owed: owed.length,
+                    midWork: queue.owed().length > 0,
+                  }),
+                }),
           }
           await s.write(JSON.stringify(payload))
           // If the client vanished during the write, don't mark it delivered: Hono's
@@ -2510,6 +2755,15 @@ export function createApp(
           // receipt. Leaving it pending re-delivers next poll (at-least-once).
           if (aborted) return
           queue.confirm(snapshot, payload.threadIds)
+          if (askGone) {
+            queue.takeLayersAsk()
+            queue.layersPosted()
+          } else if (commitAsk !== null && commitAsks.length < commitAsk.shas.length) {
+            queue.narrowCommitAsk(
+              commitAsk,
+              commitAsks.map((commit) => commit.sha),
+            )
+          }
           // The payload carried a reply protocol only when threads rode with it.
           if (payload.threadIds.length > 0) queue.markProtocolSent()
           review.markDelivered(payload.threadIds)
@@ -2594,9 +2848,12 @@ export function createApp(
     const changeset = store?.get() ?? null
     const state = review!.get()
     const files = changeset?.files ?? []
-    const threads = threadsInChangeset(files, state.threads, state.layers).active.filter(
-      (t) => !isPublic(t),
-    )
+    const threads = threadsInChangeset(
+      files,
+      state.threads,
+      state.layers,
+      state.commitLayers,
+    ).active.filter((t) => !isPublic(t))
     return c.json({
       ok: true,
       as: who.name,
@@ -3541,6 +3798,7 @@ export function createApp(
             answered: queue.currentBatch()?.answered ?? [],
             layers: queue.layersRequest(),
             layersFromOpen: queue.layersFromOpen(),
+            commitLayers: queue.commitLayersRequest(),
           }),
           id: String(id++),
         })
@@ -3582,6 +3840,7 @@ export function createApp(
             answered: queue.currentBatch()?.answered ?? [],
             layers: queue.layersRequest(),
             layersFromOpen: queue.layersFromOpen(),
+            commitLayers: queue.commitLayersRequest(),
           }),
           id: String(id++),
         })

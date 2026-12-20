@@ -42,6 +42,7 @@ import {
 } from '../shared/types.js'
 import { needsYouBy, type ReviewerState, type Reviewers, ReviewersContext } from './actors.js'
 import {
+  type CommitLayersRequest,
   type LayersRequest,
   type Presence,
   type PresenceReason,
@@ -54,6 +55,7 @@ import {
   useReviewerRoles,
 } from './api.js'
 import { copyText } from './clipboard.js'
+import { commitLayerFor, nextUnreadStop, stepCommitStop } from './commitLayerNav.js'
 import { AgentNotices } from './components/AgentNotices.js'
 import { AgentsPanel } from './components/AgentsPanel.js'
 import { ArtifactViewer } from './components/ArtifactViewer.js'
@@ -114,7 +116,12 @@ import {
 import { expandMarks, fileMarks, isFileViewed } from './fileMarks.js'
 import { fileAnchor, glideTo } from './hooks.js'
 import { actionForKey, isTypingTarget } from './keyboard.js'
-import { layerReadEntries, layerReadOrder, useLayerList } from './layerListPref.js'
+import {
+  type LayerListKind,
+  layerReadEntries,
+  layerReadOrder,
+  useLayerList,
+} from './layerListPref.js'
 import { type LayerScopeKind, useLayerScope } from './layerScopePref.js'
 import {
   entryMarks,
@@ -258,6 +265,8 @@ function useLiveUpdates(): {
   /** The layers on their way came from the open itself, not from the
    * reviewer asking (see `layersFromOpen` on the queue). */
   layersFromOpen: boolean
+  /** The reviewer's ask for one commit's layers (Commits view), if one stands. */
+  commitLayersRequest: CommitLayersRequest
   /** Which reviewer agents are connected (see ui/actors.ts). */
   reviewerStates: ReadonlyMap<string, ReviewerState>
   /** Roles a reviewer is on its way in: asked of the agent, not joined yet. */
@@ -273,6 +282,7 @@ function useLiveUpdates(): {
   const [presence, setPresence] = useState<Presence>('waiting')
   const [layersRequest, setLayersRequest] = useState<LayersRequest>(null)
   const [layersFromOpen, setLayersFromOpen] = useState(false)
+  const [commitLayersRequest, setCommitLayersRequest] = useState<CommitLayersRequest>(null)
   const [reason, setReason] = useState<PresenceReason>('no-agent')
   const [since, setSince] = useState<number | null>(null)
   const [listening, setListening] = useState(false)
@@ -331,6 +341,7 @@ function useLiveUpdates(): {
           answered?: string[]
           layers?: unknown
           layersFromOpen?: unknown
+          commitLayers?: { shas?: unknown; request?: unknown } | null
         }
         const { state } = detail
         if (state === 'waiting' || state === 'listening' || state === 'working') {
@@ -343,6 +354,17 @@ function useLiveUpdates(): {
               : null,
           )
           setLayersFromOpen(detail.layersFromOpen === true)
+          const asked = detail.commitLayers
+          setCommitLayersRequest(
+            asked &&
+              Array.isArray(asked.shas) &&
+              asked.shas.every((sha) => typeof sha === 'string') &&
+              (asked.request === 'queued' ||
+                asked.request === 'outlining' ||
+                asked.request === 'stalled')
+              ? { shas: asked.shas as string[], request: asked.request }
+              : null,
+          )
           if (detail.reason) setReason(detail.reason)
           setSince(typeof detail.since === 'number' ? detail.since : null)
           setListening(detail.listening === true)
@@ -382,6 +404,7 @@ function useLiveUpdates(): {
       setQueuedOn(NO_QUEUE)
       setAnsweredOn(NO_THREADS)
       setLayersRequest(null)
+      setCommitLayersRequest(null)
       setReviewerStates(NO_REVIEWER_STATES)
       setReviewersStarting(NO_ROLES)
       setReviewerActivity(NO_ACTIVITY)
@@ -400,6 +423,7 @@ function useLiveUpdates(): {
     answeredOn,
     layersRequest,
     layersFromOpen,
+    commitLayersRequest,
     reviewerStates,
     reviewersStarting,
     reviewerActivity,
@@ -481,6 +505,7 @@ function Review() {
     answeredOn,
     layersRequest,
     layersFromOpen,
+    commitLayersRequest,
     reviewerStates,
     reviewersStarting,
     reviewerActivity,
@@ -951,6 +976,29 @@ function Review() {
     if (!commitSource || !viewedLoaded || foundCommit !== -1 || !inCommits) return
     if (activeCommit) setActiveCommitSha(activeCommit.sha)
   }, [commitSource, viewedLoaded, foundCommit, inCommits, activeCommit])
+  const commitLayersBySha = useMemo(() => {
+    const out = new Map<string, ResolvedLayer[]>()
+    for (const [sha, set] of Object.entries(review?.commitLayers ?? {})) {
+      const files = commitDiffs.get(sha)
+      if (files) out.set(sha, resolveLayers(set, files))
+    }
+    return out
+  }, [review?.commitLayers, commitDiffs])
+  const commitLayersResolved =
+    (activeCommit && commitLayersBySha.get(activeCommit.sha)) || EMPTY_LAYERS
+  const commitHunkLayers = useMemo(() => layerByHunk(commitLayersResolved), [commitLayersResolved])
+  const [activeCommitLayerKey, setActiveCommitLayerKey] = useState<string | null>(null)
+  const commitLayerIndex =
+    commitLayersResolved.length === 0
+      ? -1
+      : Math.max(
+          0,
+          commitLayersResolved.findIndex((l) => layerKey(l) === activeCommitLayerKey),
+        )
+  const activeCommitLayer =
+    inCommits && commitLayerIndex >= 0 ? commitLayersResolved[commitLayerIndex] : undefined
+  const commitShaRef = useRef<string | undefined>(activeCommit?.sha)
+  commitShaRef.current = activeCommit?.sha
 
   // The pane's file order: the active layer's files as the agent listed them,
   // every one of them — the outline is the narrowing, so the filters step
@@ -959,7 +1007,9 @@ function Review() {
   const paneOrder = useMemo(
     () =>
       commitSource
-        ? (activeCommitFiles ?? EMPTY_FILES)
+        ? activeCommitLayer
+          ? layerReadOrder(activeCommitLayer, layerList)
+          : (activeCommitFiles ?? EMPTY_FILES)
         : (inLayers && onOverview) || briefCover
           ? []
           : paneLayerActive
@@ -967,6 +1017,7 @@ function Review() {
             : filter.files,
     [
       commitSource,
+      activeCommitLayer,
       activeCommitFiles,
       inLayers,
       onOverview,
@@ -1005,8 +1056,11 @@ function Review() {
     })
   }, [])
 
-  const goCommit = useCallback((sha: string) => {
+  const goCommit = useCallback((sha: string, layer: string | null = null) => {
+    commitShaRef.current = sha
     setActiveCommitSha(sha)
+    setActiveCommitLayerKey(layer)
+    setOpenDecision(null)
     setSelectedId(null)
     setFocusPath(null)
     setVisibleCount(FILE_BATCH)
@@ -1015,11 +1069,28 @@ function Review() {
     })
   }, [])
 
+  const stepCommit = useCallback(
+    (dir: 1 | -1) =>
+      stepCommitStop(
+        commitList,
+        commitIndex,
+        commitLayersBySha,
+        activeCommitLayer ? commitLayerIndex : -1,
+        dir,
+      ),
+    [commitList, commitIndex, commitLayersBySha, activeCommitLayer, commitLayerIndex],
+  )
+
   // While reading in layers, a file opens inside its layer: a rail pick, a
   // thread jump, and `n` all land here first. Outside the Layers tab the pane
   // is flat and there is nothing to switch.
   const enterLayerFor = useCallback(
     (path: string, hunkId?: string) => {
+      if (inCommits) {
+        const layers = commitLayersBySha.get(commitShaRef.current ?? '') ?? EMPTY_LAYERS
+        setActiveCommitLayerKey((prev) => commitLayerFor(layers, prev, path, hunkId))
+        return
+      }
       if (!inLayers) return
       // A split file: the step that shows this hunk, when one is known. The
       // active layer holds the file whole or holds this part — stay.
@@ -1033,7 +1104,16 @@ function Review() {
         (hunkId !== undefined ? hunkLayers.get(hunkId) : undefined) ?? layersByPathFirst.get(path)
       if (target && target !== activeLayerFull) goLayer(resolvedLayers.indexOf(target))
     },
-    [inLayers, activeLayerFull, hunkLayers, layersByPathFirst, resolvedLayers, goLayer],
+    [
+      inCommits,
+      commitLayersBySha,
+      inLayers,
+      activeLayerFull,
+      hunkLayers,
+      layersByPathFirst,
+      resolvedLayers,
+      goLayer,
+    ],
   )
 
   // A mechanical layer's files arrive folded — fold, never hide — each time the
@@ -1091,6 +1171,23 @@ function Review() {
   // Outline, or refresh: the click rides the delivery queue to the agent's
   // next poll, and the presence stream carries "outlining" back. Nothing to
   // await here — the SSE event is what changes the screen.
+  const commitAsking =
+    commitLayersRequest?.request === 'queued' || commitLayersRequest?.request === 'outlining'
+  const layerCommit = useCallback((sha: string) => {
+    void reviewApi.requestCommitLayers(sha).catch(() => {})
+  }, [])
+  const layerAllCommits = useCallback((shas?: readonly string[]) => {
+    void reviewApi.requestAllCommitLayers(shas).catch(() => {})
+  }, [])
+  const layeredShas = useMemo(
+    () =>
+      new Set(
+        Object.entries(review?.commitLayers ?? {})
+          .filter(([, set]) => set.items.length > 0)
+          .map(([sha]) => sha),
+      ),
+    [review?.commitLayers],
+  )
   const requestLayers = useCallback((ask: LayersAskInput = {}) => {
     void reviewApi.requestLayers(ask).catch(() => {})
   }, [])
@@ -1156,19 +1253,44 @@ function Review() {
           ? activeLayerFull
           : layersByPathFirst.get(path)
         : undefined
-      const idx = inCommits
-        ? paneOrder.findIndex((f) => f.path === path)
-        : layer
-          ? layer.files.findIndex((f) => f.file.path === path)
-          : allFiles.findIndex((f) => f.path === path)
+      // A commit with layers: the layer the jump enters, found the way
+      // `enterLayerFor` finds it, not the one the pane shows this tick.
+      const commitLayers = inCommits
+        ? (commitLayersBySha.get(commitShaRef.current ?? '') ?? EMPTY_LAYERS)
+        : EMPTY_LAYERS
+      const commitKey =
+        commitLayers.length > 0 ? commitLayerFor(commitLayers, activeCommitLayerKey, path) : null
+      const commitLayer = commitLayers.find((l) => layerKey(l) === commitKey)
+      const idx = commitLayer
+        ? commitLayer.files.findIndex((f) => f.file.path === path)
+        : inCommits
+          ? paneOrder.findIndex((f) => f.path === path)
+          : layer
+            ? layer.files.findIndex((f) => f.file.path === path)
+            : allFiles.findIndex((f) => f.path === path)
       if (idx >= 0) setVisibleCount((c) => Math.max(c, idx + 1))
     },
-    [allFiles, filter.pin, inLayers, activeLayerFull, layersByPathFirst, inCommits, paneOrder],
+    [
+      allFiles,
+      filter.pin,
+      inLayers,
+      activeLayerFull,
+      layersByPathFirst,
+      inCommits,
+      paneOrder,
+      commitLayersBySha,
+      activeCommitLayerKey,
+    ],
   )
   const visibleFiles = useMemo(() => paneOrder.slice(0, visibleCount), [paneOrder, visibleCount])
 
   const { active: activeThreads, past: pastThreads } = useMemo(() => {
-    const split = threadsInChangeset(data?.files ?? [], review?.threads ?? [], review?.layers)
+    const split = threadsInChangeset(
+      data?.files ?? [],
+      review?.threads ?? [],
+      review?.layers,
+      review?.commitLayers,
+    )
     // A GitHub thread whose line left the diff is outdated by GitHub's word or
     // ours: it has no line to sit under, so it reads with the threads the
     // changeset left behind rather than at the top of its file.
@@ -1192,6 +1314,14 @@ function Review() {
     () => commitLineOwners(activeThreads, data?.files ?? EMPTY_FILES, commitDiffList),
     [activeThreads, data, commitDiffList],
   )
+  const commitThreadsByPath = useMemo(() => {
+    const map = new Map<string, Map<string, ReviewThread[]>>()
+    for (const { sha, files } of commitDiffList) {
+      const own = partitionForCommit(files, sha, activeThreads, lineOwners, listedShas)
+      map.set(sha, threadsByFile(files, own))
+    }
+    return map
+  }, [commitDiffList, activeThreads, lineOwners, listedShas])
   const partition = useMemo(
     () =>
       inCommits && activeCommit
@@ -1630,6 +1760,21 @@ function Review() {
     ],
   )
 
+  const markCommitLayerFiles = useCallback(
+    (paths: string[], layer: ResolvedLayer, on: boolean) => {
+      const wanted = new Set(paths)
+      setMarks(layer.files.filter((e) => wanted.has(e.file.path)).flatMap(entryMarks), on)
+    },
+    [setMarks],
+  )
+  const toggleCommitLayerFile = useCallback(
+    (path: string, layer: ResolvedLayer) => {
+      const entry = layer.files.find((e) => e.file.path === path)
+      if (entry) markCommitLayerFiles([path], layer, !entryViewed(entry, viewed))
+    },
+    [markCommitLayerFiles, viewed],
+  )
+
   // A commit's roll-up mark, and its folder rows: the files are that commit's.
   const markCommitFiles = useCallback(
     (files: readonly FileChange[]) => {
@@ -1864,13 +2009,23 @@ function Review() {
     if (inCommits) {
       // Like the outline: this commit first, then on into the next one with
       // something unread, as far as the diffs have loaded.
-      file = activeCommitFiles!.find(unread)
-      for (let i = commitIndex + 1; !file && i < commitList.length; i++) {
-        const hit = commitDiffs.get(commitList[i]!.sha)?.find(unread)
-        if (hit) {
-          file = hit
-          goCommit(commitList[i]!.sha)
-        }
+      const stop = nextUnreadStop(
+        commitList.map((c) => ({
+          sha: c.sha,
+          files: c.sha === activeCommit?.sha ? activeCommitFiles : commitDiffs.get(c.sha),
+        })),
+        commitIndex,
+        commitLayersBySha,
+        commitLayerIndex,
+        viewed,
+        layerList,
+      )
+      if (stop) {
+        file = stop.file
+        firstHunk = stop.hunk
+        if (stop.sha === activeCommit?.sha) {
+          if (stop.layer !== null) setActiveCommitLayerKey(stop.layer)
+        } else goCommit(stop.sha, stop.layer)
       }
     } else if (inLayers) {
       // From the Overview the plan starts at layer 1. A file the layer holds
@@ -1912,7 +2067,10 @@ function Review() {
     goLayer,
     scrollToFile,
     inCommits,
+    activeCommit,
     activeCommitFiles,
+    commitLayersBySha,
+    commitLayerIndex,
     commitIndex,
     commitList,
     commitDiffs,
@@ -2165,8 +2323,8 @@ function Review() {
       } else if (action === 'hide-reviewed') {
         filter.setHideReviewed(!filter.hideReviewed)
       } else if ((action === 'next-layer' || action === 'prev-layer') && commitSource) {
-        const to = commitIndex + (action === 'next-layer' ? 1 : -1)
-        if (commitIndex >= 0 && to >= 0 && to < commitList.length) goCommit(commitList[to]!.sha)
+        const to = stepCommit(action === 'next-layer' ? 1 : -1)
+        if (to) goCommit(to.sha, to.layer)
       } else if (action === 'next-layer' || action === 'prev-layer') {
         if (!inLayers) return
         const to = stepLayer(
@@ -2234,6 +2392,33 @@ function Review() {
     const files = activeCommitFiles ?? EMPTY_FILES
     const pending = activeCommit.sha === UNCOMMITTED
     const number = realCommits.indexOf(activeCommit) + 1
+    if (activeCommitLayer) {
+      const sha = activeCommit.sha
+      return {
+        ...buildLayerView(activeCommitLayer, {
+          resolved: commitLayersResolved,
+          hunkLayers: commitHunkLayers,
+          onGoLayer: (index) => {
+            const layer = commitLayersResolved[index]
+            if (layer) goCommit(sha, layerKey(layer))
+          },
+          count: commitLayersResolved.filter((l) => !l.derived).length,
+          kickerPrefix: pending
+            ? 'Not committed yet · '
+            : `Commit ${number} of ${realCommits.length} · ${activeCommit.subject} · `,
+          derivedSummary: 'Lines of this commit that no layer of it claims.',
+          openDecision,
+          onOpenDecision: setOpenDecision,
+          onJump: jumpTo,
+          knownPaths: files.map((f) => f.path),
+          layerList,
+          onPickList: setLayerList,
+          layerScope,
+          onPickScope: setLayerScope,
+        }),
+        ...(pending ? {} : { commit: { sha } }),
+      }
+    }
     const who = [
       activeCommit.short,
       activeCommit.author,
@@ -2255,11 +2440,27 @@ function Review() {
       missing: [],
       listed: files.length,
       hidden: 0,
+      ...(activeCommitFiles === undefined ? { loading: true } : {}),
       onJump: jumpTo,
       notes: new Map(),
       knownPaths: files.map((f) => f.path),
     }
-  }, [commitSource, activeCommit, realCommits, activeCommitFiles, jumpTo])
+  }, [
+    commitSource,
+    activeCommit,
+    realCommits,
+    activeCommitFiles,
+    jumpTo,
+    activeCommitLayer,
+    commitLayersResolved,
+    commitHunkLayers,
+    goCommit,
+    openDecision,
+    layerList,
+    setLayerList,
+    layerScope,
+    setLayerScope,
+  ])
   const commitBar = useMemo(() => {
     if (!commitSource || !activeCommit) return undefined
     const p = commitProgress(activeCommitFiles ?? EMPTY_FILES, viewed)
@@ -2272,143 +2473,54 @@ function Review() {
           : p.doneFiles === p.files
             ? 'read'
             : `${p.files - p.doneFiles} left`
-    const to = (i: number) => {
-      const c = commitList[i]
-      return c ? { title: c.subject, onGo: () => goCommit(c.sha) } : null
+    const to = (dir: 1 | -1) => {
+      const t = stepCommit(dir)
+      return t ? { title: t.title, onGo: () => goCommit(t.sha, t.layer) } : null
     }
     return {
       text: `${pending ? 'uncommitted' : `commit ${realCommits.indexOf(activeCommit) + 1} / ${realCommits.length}`} · ${p.files} ${p.files === 1 ? 'file' : 'files'} · ${left}`,
       title: `${p.doneFiles} of ${p.files} files in this commit marked reviewed`,
       progress: p.marks === 0 ? 0 : p.doneMarks / p.marks,
       stats: activeCommit.stats,
-      prev: to(commitIndex - 1),
-      next: to(commitIndex + 1),
+      prev: to(-1),
+      next: to(1),
       noun: 'commit',
     }
-  }, [
-    commitSource,
-    activeCommit,
-    activeCommitFiles,
-    viewed,
-    commitList,
-    commitIndex,
-    realCommits,
-    goCommit,
-  ])
-  // Every commit row counts its threads, not just the open one's: the threads
-  // on the files that commit touched, wherever the pane places them.
-  const threadsByPath = useMemo(() => {
-    const map = new Map<string, ReviewThread[]>()
-    for (const t of activeThreads) {
-      if (t.anchor.kind !== 'hunk' && t.anchor.kind !== 'file') continue
-      const list = map.get(t.anchor.path)
-      if (list) list.push(t)
-      else map.set(t.anchor.path, [t])
-    }
-    return map
-  }, [activeThreads])
+  }, [commitSource, activeCommit, activeCommitFiles, viewed, realCommits, goCommit, stepCommit])
 
-  const layerView: LayerView | undefined = useMemo(() => {
-    const activeLayer = paneLayerActive
-    if (!activeLayer) return undefined
-    const notes = new Map<string, string>()
-    for (const { file, note, hunks } of activeLayer.files) {
-      if (note) notes.set(file.path, note)
-      else if (activeLayer.kind === 'mechanical' && hunks.length > 0) {
-        notes.set(file.path, `${hunks.length} ${hunks.length === 1 ? 'site' : 'sites'}`)
-      }
-    }
-    // A file this layer holds part of: the pane shows the part and folds the
-    // rest under the name of the step each hunk reads in.
-    const parts = new Map<string, FilePart>()
-    for (const entry of activeLayer.files) {
-      if (!entry.partial) continue
-      const shown = new Set(entry.hunks.map((h) => h.id))
-      const elsewhere = new Map<string, ElsewhereStep>()
-      for (const hunk of entry.file.hunks) {
-        if (shown.has(hunk.id)) continue
-        const where = hunkLayers.get(hunk.id)
-        const index = where ? resolvedLayers.indexOf(where) : -1
-        elsewhere.set(
-          hunk.id,
-          where && index !== -1
-            ? { index, title: where.title, number: where.number }
-            : { index: -1, title: 'another step', number: null },
-        )
-      }
-      parts.set(entry.file.path, { shown, elsewhere })
-    }
-    // The layer's lines in each file, for the "lines" view: its highlight, or
-    // every changed line of its hunks when it highlighted none (it owns them
-    // all, so the file lights throughout rather than dim beside the others).
-    const highlights = new Map<string, readonly LineRange[]>()
-    if (activeLayer.files.some((e) => e.highlight)) {
-      for (const { file, highlight, hunks } of activeLayer.files) {
-        if (hunks.length > 0) highlights.set(file.path, highlight ?? changedLineSpans(hunks))
-      }
-    }
-    const marks = new Map(
-      activeLayer.files.filter(entryMarksLines).map((e) => [e.file.path, entryMarks(e)]),
-    )
-    // A pick that would show just what hunks shows is greyed: lines when the
-    // agent highlighted nothing in this layer, files when no file here has
-    // another layer's hunks to add.
-    const scopeUnavailable: LayerScopeKind[] = [
-      ...(highlights.size > 0 ? [] : (['highlights'] as const)),
-      ...(parts.size > 0 ? [] : (['whole'] as const)),
-    ]
-    return {
-      id: activeLayer.id,
-      ...(parts.size > 0 ? { parts, onGoLayer: goLayer } : {}),
-      ...(marks.size > 0 ? { marks } : {}),
-      ...(activeLayer.decisions
-        ? {
-            decisions: activeLayer.decisions,
+  const layerView: LayerView | undefined = useMemo(
+    () =>
+      paneLayerActive
+        ? buildLayerView(paneLayerActive, {
+            resolved: resolvedLayers,
+            hunkLayers,
+            onGoLayer: goLayer,
+            count: layerCount,
             openDecision,
             onOpenDecision: setOpenDecision,
-          }
-        : {}),
-      kicker: activeLayer.derived
-        ? 'Not in any layer'
-        : `Layer ${activeLayer.number} of ${layerCount}`,
-      title: activeLayer.title,
-      mechanical: activeLayer.kind === 'mechanical',
-      background: activeLayer.kind === 'background',
-      ...(activeLayer.derived
-        ? {
-            summary:
-              'Files no layer lists, and lines no layer claims: touched after the layers were posted, or left out of them. The agent absorbs them by re-posting.',
-          }
-        : activeLayer.summary
-          ? { summary: activeLayer.summary }
-          : {}),
-      missing: activeLayer.missing,
-      listed: activeLayer.files.length + (activeLayer.hidden ?? 0),
-      hidden: activeLayer.hidden ?? 0,
-      onJump: jumpTo,
-      notes,
-      knownPaths: allFiles.map((f) => f.path),
-      // One file has no order; the line would only state the obvious.
-      ...(activeLayer.files.length > 1
-        ? { reading: { kind: layerList, onPick: setLayerList } }
-        : {}),
-      scope: { kind: layerScope, unavailable: scopeUnavailable, onPick: setLayerScope },
-      ...(highlights.size > 0 ? { highlights } : {}),
-    }
-  }, [
-    paneLayerActive,
-    layerCount,
-    jumpTo,
-    allFiles,
-    openDecision,
-    layerList,
-    setLayerList,
-    hunkLayers,
-    resolvedLayers,
-    goLayer,
-    layerScope,
-    setLayerScope,
-  ])
+            onJump: jumpTo,
+            knownPaths: allFiles.map((f) => f.path),
+            layerList,
+            onPickList: setLayerList,
+            layerScope,
+            onPickScope: setLayerScope,
+          })
+        : undefined,
+    [
+      paneLayerActive,
+      layerCount,
+      jumpTo,
+      allFiles,
+      openDecision,
+      layerList,
+      setLayerList,
+      hunkLayers,
+      resolvedLayers,
+      goLayer,
+      layerScope,
+      setLayerScope,
+    ],
+  )
   const paneLayer = useMemo(() => {
     const step = (dir: 1 | -1) => stepLayer(shownLayers, activeIndex, dir, layerEmptied)
     const to = (i: number | null) =>
@@ -2794,6 +2906,7 @@ function Review() {
             suggestion:
               !layerMode &&
               layersRequest === null &&
+              !commitAsking &&
               review?.layersSuggested &&
               !review.layersSuggested.answered
                 ? {
@@ -2893,9 +3006,10 @@ function Review() {
             }
             layers={
               <>
-                {/* With layers up, the switch rides in their head row; on its
-                    own it is the one row above the commits or the offer. */}
-                {layerSwitch && !(layerSource === 'steps' && layerMode) && layerSwitch}
+                {/* With layers up, the switch rides in their head row, and in
+                    the commits' head row; on its own it is the row above the
+                    offer. */}
+                {layerSwitch && layerSource === 'steps' && !layerMode && layerSwitch}
                 {layerSource === 'commits' ? (
                   <CommitRail
                     commits={commitList}
@@ -2903,7 +3017,7 @@ function Review() {
                     activeSha={activeCommit?.sha ?? null}
                     onPick={goCommit}
                     viewed={viewed}
-                    threads={threadsByPath}
+                    threadsBySha={commitThreadsByPath}
                     messageThreads={partition.byCommit}
                     loading={commitsQuery.isLoading}
                     error={commitsQuery.error ? (commitsQuery.error as Error).message : undefined}
@@ -2912,6 +3026,25 @@ function Review() {
                     onToggleFileViewed={toggleFileViewed}
                     onMarkCommitFiles={markCommitFiles}
                     onClearCommitFiles={clearCommitFiles}
+                    layersBySha={commitLayersBySha}
+                    layeredShas={layeredShas}
+                    commitLayersRequest={commitLayersRequest}
+                    onLayerCommit={
+                      layersRequest === 'queued' || layersRequest === 'outlining' || commitAsking
+                        ? undefined
+                        : layerCommit
+                    }
+                    onLayerAll={
+                      layersRequest === 'queued' || layersRequest === 'outlining' || commitAsking
+                        ? undefined
+                        : layerAllCommits
+                    }
+                    source={layerSwitch}
+                    activeLayerKey={activeCommitLayer ? layerKey(activeCommitLayer) : null}
+                    onPickLayer={goCommit}
+                    onToggleLayerFileViewed={toggleCommitLayerFile}
+                    onMarkLayerFiles={(paths, layer) => markCommitLayerFiles(paths, layer, true)}
+                    onClearLayerFiles={(paths, layer) => markCommitLayerFiles(paths, layer, false)}
                   />
                 ) : layerMode ? (
                   <LayerRail
@@ -2935,7 +3068,9 @@ function Review() {
                       revealFile(path)
                       setComposeFilePath(path)
                     }}
-                    onRefresh={agentAttached ? () => requestLayers(standingAsk) : undefined}
+                    onRefresh={
+                      agentAttached && !commitAsking ? () => requestLayers(standingAsk) : undefined
+                    }
                     onRemove={() => void reviewApi.removeLayers().catch(() => {})}
                     request={agentAttached ? layersRequest : null}
                     draft={review?.layers?.draft === true}
@@ -2943,7 +3078,7 @@ function Review() {
                     presets={layerPresets}
                     note={layersNote}
                     sharedBy={review?.layers?.shared?.by}
-                    onAsk={agentAttached ? requestLayers : undefined}
+                    onAsk={agentAttached && !commitAsking ? requestLayers : undefined}
                     onOpenPresets={() => openSettings('presets')}
                     source={layerSwitch}
                   />
@@ -2954,7 +3089,12 @@ function Review() {
                       presetsPref.loaded && layersAtOpen(presetsPref.settings) === 'request'
                     }
                     {...(layersSkipped !== undefined ? { skipped: layersSkipped } : {})}
-                    onOutline={(ask) => requestLayers(ask)}
+                    {...(commitAsking
+                      ? {
+                          waitingOn:
+                            'The agent is layering commits. Ask for the steps once those layers are in.',
+                        }
+                      : { onOutline: (ask?: LayersAskInput) => requestLayers(ask) })}
                     onInvite={() => setInviteOpen(true)}
                     presets={layerPresets}
                     defaultPreset={presetDefault(presetsPref.settings)}
@@ -3310,6 +3450,111 @@ function ReviewContexts({
       </ReviewersContext.Provider>
     </PrContext.Provider>
   )
+}
+
+interface LayerViewInputs {
+  resolved: readonly ResolvedLayer[]
+  hunkLayers: ReadonlyMap<string, ResolvedLayer>
+  onGoLayer: (index: number) => void
+  count: number
+  kickerPrefix?: string
+  derivedSummary?: string
+  openDecision: number | null
+  onOpenDecision: (index: number | null) => void
+  onJump: LayerView['onJump']
+  knownPaths: string[]
+  layerList: LayerListKind
+  onPickList: (kind: LayerListKind) => void
+  layerScope: LayerScopeKind
+  onPickScope: (kind: LayerScopeKind) => void
+}
+
+function buildLayerView(activeLayer: ResolvedLayer, o: LayerViewInputs): LayerView {
+  const notes = new Map<string, string>()
+  for (const { file, note, hunks } of activeLayer.files) {
+    if (note) notes.set(file.path, note)
+    else if (activeLayer.kind === 'mechanical' && hunks.length > 0) {
+      notes.set(file.path, `${hunks.length} ${hunks.length === 1 ? 'site' : 'sites'}`)
+    }
+  }
+  // A file this layer holds part of: the pane shows the part and folds the
+  // rest under the name of the step each hunk reads in.
+  const parts = new Map<string, FilePart>()
+  for (const entry of activeLayer.files) {
+    if (!entry.partial) continue
+    const shown = new Set(entry.hunks.map((h) => h.id))
+    const elsewhere = new Map<string, ElsewhereStep>()
+    for (const hunk of entry.file.hunks) {
+      if (shown.has(hunk.id)) continue
+      const where = o.hunkLayers.get(hunk.id)
+      const index = where ? o.resolved.indexOf(where) : -1
+      elsewhere.set(
+        hunk.id,
+        where && index !== -1
+          ? { index, title: where.title, number: where.number }
+          : { index: -1, title: 'another step', number: null },
+      )
+    }
+    parts.set(entry.file.path, { shown, elsewhere })
+  }
+  // The layer's lines in each file, for the "lines" view: its highlight, or
+  // every changed line of its hunks when it highlighted none (it owns them
+  // all, so the file lights throughout rather than dim beside the others).
+  const highlights = new Map<string, readonly LineRange[]>()
+  if (activeLayer.files.some((e) => e.highlight)) {
+    for (const { file, highlight, hunks } of activeLayer.files) {
+      if (hunks.length > 0) highlights.set(file.path, highlight ?? changedLineSpans(hunks))
+    }
+  }
+  const marks = new Map(
+    activeLayer.files.filter(entryMarksLines).map((e) => [e.file.path, entryMarks(e)]),
+  )
+  // A pick that would show just what hunks shows is greyed: lines when the
+  // agent highlighted nothing in this layer, files when no file here has
+  // another layer's hunks to add.
+  const scopeUnavailable: LayerScopeKind[] = [
+    ...(highlights.size > 0 ? [] : (['highlights'] as const)),
+    ...(parts.size > 0 ? [] : (['whole'] as const)),
+  ]
+  return {
+    id: activeLayer.id,
+    ...(parts.size > 0 ? { parts, onGoLayer: o.onGoLayer } : {}),
+    ...(marks.size > 0 ? { marks } : {}),
+    ...(activeLayer.decisions
+      ? {
+          decisions: activeLayer.decisions,
+          openDecision: o.openDecision,
+          onOpenDecision: o.onOpenDecision,
+        }
+      : {}),
+    kicker: activeLayer.derived
+      ? `${o.kickerPrefix ?? ''}Not in any layer`
+      : `${o.kickerPrefix ?? ''}Layer ${activeLayer.number} of ${o.count}`,
+    title: activeLayer.title,
+    mechanical: activeLayer.kind === 'mechanical',
+    background: activeLayer.kind === 'background',
+    ...(activeLayer.derived
+      ? {
+          summary:
+            o.derivedSummary ??
+            'Files no layer lists, and lines no layer claims: touched after the layers were posted, or left out of them. The agent absorbs them by re-posting.',
+        }
+      : activeLayer.summary
+        ? { summary: activeLayer.summary }
+        : {}),
+    missing: activeLayer.missing,
+    listed: activeLayer.files.length + (activeLayer.hidden ?? 0),
+    hidden: activeLayer.hidden ?? 0,
+    onJump: o.onJump,
+    notes,
+    knownPaths: o.knownPaths,
+    // One file has no order; the line would only state the obvious.
+    ...(activeLayer.files.length > 1
+      ? { reading: { kind: o.layerList, onPick: o.onPickList } }
+      : {}),
+    scope: { kind: o.layerScope, unavailable: scopeUnavailable, onPick: o.onPickScope },
+    ...(highlights.size > 0 ? { highlights } : {}),
+  }
 }
 
 export function App() {

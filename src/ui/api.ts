@@ -28,6 +28,9 @@ export type Presence = 'waiting' | 'listening' | 'working'
  * for the next poll, in the agent's hands, or none. Mirrors the server's type. */
 export type LayersRequest = 'queued' | 'outlining' | 'stalled' | null
 
+/** A standing ask for one commit's layers, and where it stands. */
+export type CommitLayersRequest = { shas: string[]; request: Exclude<LayersRequest, null> } | null
+
 export type PresenceReason =
   | 'no-agent'
   | 'arriving'
@@ -368,6 +371,12 @@ export const reviewApi = {
    * the agent); none means the default from Settings → Layers. */
   requestLayers: (ask: { preset?: string | null; note?: string; add?: true } = {}) =>
     post<{ ok: boolean }>('/api/review/layers/request', ask),
+  /** Layer one commit, for the Commits view: rides to the agent's next poll. */
+  requestCommitLayers: (sha: string) => post<{ ok: boolean }>('/api/review/layers/commit', { sha }),
+  /** One ask for the layers of every commit that has none yet, or of the
+   * commits a stalled ask still owed. */
+  requestAllCommitLayers: (shas?: readonly string[]) =>
+    post<{ ok: boolean }>('/api/review/layers/commit', shas ? { shas } : { all: true }),
   /** Take the outline away: the Layers tab returns to its empty state. */
   removeLayers: () => del<{ removed: boolean }>('/api/review/layers'),
   dismissLanded: () => del<{ ok: boolean }>('/api/review/landed'),

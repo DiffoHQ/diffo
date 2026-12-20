@@ -5,16 +5,20 @@ import {
   isMissingObject,
   listCommitMessages,
 } from './commits.js'
+import { listCommitShasAsync } from './git.js'
 import type { CommitMessage, FollowedLine, ReviewStore } from './review.js'
 
 export interface CommitReconcileDeps {
   listMessages: typeof listCommitMessages
+  /** The branch's shas alone: no diffing, so cheap enough for every save. */
+  listShas: typeof listCommitShasAsync
   messagesOf: typeof commitMessagesOf
   follow: typeof followCommitLine
 }
 
 const DEFAULT_DEPS: CommitReconcileDeps = {
   listMessages: listCommitMessages,
+  listShas: listCommitShasAsync,
   messagesOf: commitMessagesOf,
   follow: followCommitLine,
 }
@@ -33,6 +37,9 @@ export function createCommitReconciler(
   deps: CommitReconcileDeps = DEFAULT_DEPS,
 ): CommitReconciler {
   let latest = 0
+  // The branch's shas at the last pass that reconciled commit layers: while
+  // they stay the same, nothing those layers hang on has moved.
+  let layerShas: string | null = null
   const oldMessages = new Map<string, CommitMessage>()
   const lostCommits = new Set<string>()
   const followed = new Map<string, FollowedLine | null>()
@@ -51,16 +58,29 @@ export function createCommitReconciler(
         (t.anchor.kind === 'hunk' &&
           (t.anchor.commit !== undefined || t.anchor.fromCommit !== undefined)),
     )
+    // Commit layers follow their commit too, by its message, with or without threads.
+    const onLayers = state.commitLayers !== undefined
     if (!onCommit) {
       oldMessages.clear()
       lostCommits.clear()
       followed.clear()
       logged.clear()
-      return
+      if (!onLayers) return
     }
     const pass = ++latest
+    let shas: string | null = null
+    if (onLayers) {
+      shas = (await deps.listShas(root, spec)).join(' ')
+      if (pass !== latest) return
+      if (!onCommit && shas === layerShas) return
+    }
     const listed = await deps.listMessages(root, spec)
     if (pass !== latest) return
+    if (onLayers && shas !== null) {
+      review.reconcileCommitLayers(listed, layerShas !== null && shas !== layerShas)
+      layerShas = shas
+    }
+    if (!onCommit) return
     review.reconcileCommits(listed)
 
     const stale = new Set(review.staleLineCommits(listed))

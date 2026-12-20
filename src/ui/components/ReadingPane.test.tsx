@@ -1446,6 +1446,18 @@ describe('ReadingPane in layer mode', () => {
     )
   })
 
+  it('a commit whose diff is still loading says so, not that its files left', () => {
+    const { container } = render(
+      <ReadingPane
+        files={[]}
+        layer={view({ listed: 0, loading: true })}
+        controls={emptiedControls}
+      />,
+    )
+    const empty = container.querySelector('.ch-head-empty')?.textContent
+    expect(empty).toBe('Loading this commit’s diff…'.replace('’', "'"))
+  })
+
   it('a layer Hide tests emptied says so — its files are there, just hidden', () => {
     const { container } = render(
       <ReadingPane

@@ -528,4 +528,103 @@ describe('layers_requested from the request route', () => {
       properties: { at_open: 'auto', preset: 'agent', refresh: false },
     })
   })
+
+  it('tags an ask for one commit, and whether that commit has layers', async () => {
+    const root = tempRepo()
+    git(root, 'checkout', '-q', '-b', 'feature')
+    git(root, 'commit', '-qam', 'Raise b')
+    const sha = git(root, 'rev-parse', 'HEAD').trim()
+    const spec = { kind: 'branch', base: 'main' } as const
+    const dbDir = `${root}-db`
+    cleanups.push(() => rmSync(dbDir, { recursive: true, force: true }))
+    const db = new DiffoDb(join(dbDir, 'diffo.db'))
+    cleanups.push(() => db.close())
+    const { events, impl } = fakeFetch()
+    const telemetry = new Telemetry({
+      store: memoryStore(),
+      ids: memoryIds(),
+      env: {},
+      fetch: impl,
+    })
+    telemetry.acknowledge()
+    const review = new ReviewStore(root, db, spec)
+    const queue = new DeliveryQueue()
+    const app = createApp(
+      { root, spec, clientDir: '/nope', telemetry },
+      new ChangesetStore(root, spec),
+      review,
+      queue,
+    )
+    await opened(app, { agent: 'claude' })
+    const ask = () =>
+      app.request('/api/review/layers/commit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sha }),
+      })
+    expect((await ask()).status).toBe(200)
+    queue.takeLayersAsk()
+    queue.dropLayers()
+    review.setCommitLayers([{ sha, items: [{ title: 'All of it', files: ['app.ts'] }] }])
+    expect((await ask()).status).toBe(200)
+    await telemetry.flush()
+    expect(events.filter((e) => e.event === 'layers_requested').map((e) => e.properties)).toEqual([
+      expect.objectContaining({ preset: 'commit', refresh: false, suggested: false, note: false }),
+      expect.objectContaining({ preset: 'commit', refresh: true }),
+    ])
+  })
+
+  it('tags a Layer all ask with the number of commits it named', async () => {
+    const root = tempRepo()
+    git(root, 'checkout', '-q', '-b', 'feature')
+    git(root, 'commit', '-qam', 'Raise b')
+    writeFileSync(join(root, 'app.ts'), 'const a = 7\nconst b = 42\n')
+    git(root, 'commit', '-qam', 'Raise a')
+    const spec = { kind: 'branch', base: 'main' } as const
+    const dbDir = `${root}-db`
+    cleanups.push(() => rmSync(dbDir, { recursive: true, force: true }))
+    const db = new DiffoDb(join(dbDir, 'diffo.db'))
+    cleanups.push(() => db.close())
+    const { events, impl } = fakeFetch()
+    const telemetry = new Telemetry({
+      store: memoryStore(),
+      ids: memoryIds(),
+      env: {},
+      fetch: impl,
+    })
+    telemetry.acknowledge()
+    const review = new ReviewStore(root, db, spec)
+    const queue = new DeliveryQueue()
+    const app = createApp(
+      { root, spec, clientDir: '/nope', telemetry },
+      new ChangesetStore(root, spec),
+      review,
+      queue,
+    )
+    await opened(app, { agent: 'claude' })
+    const res = await app.request('/api/review/layers/commit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true }),
+    })
+    expect(res.status).toBe(200)
+    await telemetry.flush()
+    expect(events.at(-1)).toMatchObject({
+      event: 'layers_requested',
+      properties: { preset: 'commits', commits: 2, refresh: false, suggested: false, note: false },
+    })
+    const asked = queue.commitLayersRequest()!.shas
+    queue.dropLayers()
+    const again = await app.request('/api/review/layers/commit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shas: asked }),
+    })
+    expect(again.status).toBe(200)
+    await telemetry.flush()
+    expect(events.at(-1)).toMatchObject({
+      event: 'layers_requested',
+      properties: { preset: 'commits', commits: 2, refresh: true },
+    })
+  })
 })
