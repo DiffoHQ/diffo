@@ -7,6 +7,7 @@ import { fileAnchor, glideTo } from '../hooks.js'
 import type { ThreadItem } from '../threads.js'
 import { Icon } from './Icon.js'
 import { MarkBox } from './MarkBox.js'
+import { BIG_TREE_FILES, Parked } from './Parked.js'
 
 export type TreeDir = {
   kind: 'dir'
@@ -250,6 +251,12 @@ export interface FileTreeProps {
   forceOpen?: boolean
 }
 
+/** Rows per parkable run. A changeset of thousands of files drew every row on
+ * every click; only the runs near the rail's scroll position are mounted now. */
+const TREE_CHUNK = 50
+/** A tree row's height, for a run that was never drawn. */
+const TREE_ROW_PX = 28.6
+
 /**
  * The tree itself: folders that fold, file rows under them, a roll-up mark on
  * every folder. The Files tab wraps it in the filter head and the tally; the
@@ -274,6 +281,7 @@ export function FileTree({
   forceOpen = false,
 }: FileTreeProps) {
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set())
+  const chunkHeights = useRef(new Map<string, number>()).current
   const isDone = useCallback(
     (file: FileChange) =>
       marksFor
@@ -384,7 +392,19 @@ export function FileTree({
       node.kind === 'file' ? [fileRow(node.file, depth)] : dirRows(node, depth),
     )
 
-  return <>{nodeRows(tree, 0)}</>
+  const rows = nodeRows(tree, 0)
+  if (files.length < BIG_TREE_FILES) return <>{rows}</>
+  const chunks: ReactElement[] = []
+  for (let i = 0; i < rows.length; i += TREE_CHUNK) {
+    const run = rows.slice(i, i + TREE_CHUNK)
+    const id = String(run[0]!.key)
+    chunks.push(
+      <Parked key={id} id={id} heights={chunkHeights} estimate={run.length * TREE_ROW_PX}>
+        {run}
+      </Parked>,
+    )
+  }
+  return <>{chunks}</>
 }
 
 export function Nav({

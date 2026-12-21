@@ -101,9 +101,21 @@ describe('glideTo', () => {
     pane.scrollTop = 900
     pane.dispatchEvent(new Event('scrollend'))
     expect(arrived).toHaveBeenCalledTimes(1)
+    // Landed exactly: an instant aim, a no-op when the glide got there.
+    expect(aims).toEqual(['smooth', 'smooth', 'instant'])
     // Arrived and disconnected: later growth is the reader's page now, not our jump.
     grow(1500)
-    expect(aims).toEqual(['smooth', 'smooth'])
+    expect(aims).toEqual(['smooth', 'smooth', 'instant'])
+  })
+
+  it('leaves the reader where they went when they took the scroll back', () => {
+    stubMatchMedia(false)
+    const { pane, node, aims } = scene()
+    glideTo(node)
+    pane.dispatchEvent(new Event('wheel'))
+    pane.scrollTop = 400
+    pane.dispatchEvent(new Event('scrollend'))
+    expect(aims).toEqual(['smooth'])
   })
 
   it('a smooth scroll that never ran is landed the blunt way', () => {
@@ -114,6 +126,24 @@ describe('glideTo', () => {
     expect(pane.scrollTop).toBe(0)
     pane.dispatchEvent(new Event('scrollend'))
     expect(aims).toEqual(['smooth', 'instant'])
+  })
+
+  it('a jump of more than three screens cuts instead of gliding', () => {
+    stubMatchMedia(false)
+    const { pane, node, aims } = scene()
+    Object.defineProperty(pane, 'clientHeight', { value: 800, configurable: true })
+    const at = (el: Element, top: number) => {
+      el.getBoundingClientRect = () => ({ top }) as DOMRect
+    }
+    at(pane, 0)
+    at(node, 2400)
+    glideTo(node)
+    expect(aims).toEqual(['smooth'])
+    at(node, 2401)
+    const arrived = vi.fn()
+    glideTo(node, arrived)
+    expect(aims).toEqual(['smooth', 'instant'])
+    expect(arrived).toHaveBeenCalledTimes(1)
   })
 
   it('reduced motion cuts straight there', () => {

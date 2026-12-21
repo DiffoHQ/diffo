@@ -9,6 +9,14 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ### Fixed
 
+- A changeset of thousands of files no longer slows to a crawl as you read it.
+  Only the files near the screen are drawn — in the reading pane and in the
+  file tree — so moving between files stays quick however far you have read,
+  and jumping to a file deep in the list lands on it instead of freezing the
+  page. A file you clicked or typed in stays as you left it. This starts at
+  5,000 changed lines (300 files for the tree); smaller reviews draw
+  everything, as before. A jump of more than three screens now lands at once
+  instead of gliding.
 - Closing Reviewer agents right after you write to the agent asks first, as it
   does once the page settles; before, a quick Close could shut it without asking.
 

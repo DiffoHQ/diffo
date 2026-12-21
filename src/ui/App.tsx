@@ -80,6 +80,7 @@ import { Modal } from './components/Modal.js'
 import { Monitor } from './components/Monitor.js'
 import { Nav, treeOrder } from './components/Nav.js'
 import { ViewMenuItems } from './components/PaneBar.js'
+import { isBigChangeset } from './components/Parked.js'
 import { PhoneLayerBar } from './components/PhoneLayerBar.js'
 import { PhoneOutline } from './components/PhoneOutline.js'
 import {
@@ -1283,6 +1284,7 @@ function Review() {
     ],
   )
   const visibleFiles = useMemo(() => paneOrder.slice(0, visibleCount), [paneOrder, visibleCount])
+  const bigChangeset = useMemo(() => isBigChangeset(paneOrder), [paneOrder])
 
   const { active: activeThreads, past: pastThreads } = useMemo(() => {
     const split = threadsInChangeset(
@@ -3198,6 +3200,7 @@ function Review() {
             landed={landedNotice}
             sinceReview={sinceLastReview.changedHunkIds}
             hasMore={visibleCount < paneOrder.length}
+            bigChangeset={bigChangeset}
             onLoadMore={loadMoreFiles}
             layer={commitSource ? commitView : layerView}
             overview={(!inCommits && inLayers && onOverview) || briefCover}
