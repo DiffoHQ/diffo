@@ -128,6 +128,24 @@ describe('glideTo', () => {
     expect(aims).toEqual(['smooth', 'instant'])
   })
 
+  it('a jump of more than three screens cuts instead of gliding', () => {
+    stubMatchMedia(false)
+    const { pane, node, aims } = scene()
+    Object.defineProperty(pane, 'clientHeight', { value: 800, configurable: true })
+    const at = (el: Element, top: number) => {
+      el.getBoundingClientRect = () => ({ top }) as DOMRect
+    }
+    at(pane, 0)
+    at(node, 2400)
+    glideTo(node)
+    expect(aims).toEqual(['smooth'])
+    at(node, 2401)
+    const arrived = vi.fn()
+    glideTo(node, arrived)
+    expect(aims).toEqual(['smooth', 'instant'])
+    expect(arrived).toHaveBeenCalledTimes(1)
+  })
+
   it('reduced motion cuts straight there', () => {
     stubMatchMedia(true)
     const { node, aims } = scene()

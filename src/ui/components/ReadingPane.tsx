@@ -1373,6 +1373,7 @@ export function ReadingPane({
   delta = EMPTY_DELTA,
   sinceReview,
   hasMore = false,
+  bigChangeset = false,
   onLoadMore,
   controls,
   landed,
@@ -1387,6 +1388,8 @@ export function ReadingPane({
   delta?: LiveDelta
   sinceReview?: ReadonlySet<string>
   hasMore?: boolean
+  /** The whole changeset is big enough that far-off file bodies park. */
+  bigChangeset?: boolean
   onLoadMore?: () => void
   controls?: PaneControls
   /** The previous review landed in a commit — offer the fresh start. */
@@ -1940,6 +1943,7 @@ export function ReadingPane({
                 className="file-body-slot"
                 estimate={estimateBodyHeight(file)}
                 pinned={
+                  !bigChangeset ||
                   selectedIn ||
                   fileThreadCount + hunkThreadCount > 0 ||
                   fileComposerFor === file.path

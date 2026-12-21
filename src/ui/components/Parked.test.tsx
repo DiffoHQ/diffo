@@ -4,7 +4,7 @@ import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FileChange } from '../../shared/types.js'
 import { glideTo } from '../hooks.js'
-import { estimateBodyHeight, Parked } from './Parked.js'
+import { BIG_DIFF_ROWS, estimateBodyHeight, isBigChangeset, Parked } from './Parked.js'
 
 type Entry = { target: Element; isIntersecting: boolean }
 let deliver: (entries: Entry[]) => void = () => {}
@@ -135,5 +135,17 @@ describe('estimateBodyHeight', () => {
     const two = estimateBodyHeight({ hunks: [hunk(10), hunk(10)] } as FileChange)
     expect(one).toBeGreaterThan(150)
     expect(Math.abs(two - 2 * one)).toBeLessThanOrEqual(1)
+  })
+})
+
+describe('isBigChangeset', () => {
+  it('turns on at the diff-row threshold, counted across files', () => {
+    const line = { kind: 'context', text: '' } as FileChange['hunks'][number]['lines'][number]
+    const file = (n: number) =>
+      ({ hunks: [{ lines: Array(n).fill(line) }] }) as unknown as FileChange
+    const half = BIG_DIFF_ROWS / 2
+    expect(isBigChangeset([])).toBe(false)
+    expect(isBigChangeset([file(half), file(half - 1)])).toBe(false)
+    expect(isBigChangeset([file(half), file(half)])).toBe(true)
   })
 })

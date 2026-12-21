@@ -8,6 +8,24 @@ import { gliding, useGliding } from '../hooks.js'
  */
 export const PARK_MARGIN_PX = 2500
 
+/**
+ * When parking switches on. Below these a review draws everything, exactly as
+ * before: parking only pays for itself on changesets big enough to choke the
+ * page, and the cost driver is diff lines drawn, not files.
+ */
+export const BIG_DIFF_ROWS = 5000
+export const BIG_TREE_FILES = 300
+
+/** Is this changeset big enough to park file bodies? */
+export function isBigChangeset(files: readonly FileChange[]): boolean {
+  let rows = 0
+  for (const file of files) {
+    for (const hunk of file.hunks) rows += hunk.lines.length
+    if (rows >= BIG_DIFF_ROWS) return true
+  }
+  return false
+}
+
 /** What a parked body measures before it was ever drawn: a diff row and a
  * hunk's own chrome, close enough that the scrollbar does not lie. The first
  * real render corrects it, and `ParkedBody` keeps the screen still while it does. */

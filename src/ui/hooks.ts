@@ -50,6 +50,19 @@ export function useGliding(): boolean {
   }, gliding)
 }
 
+/** Screens past which a jump cuts instead of gliding. */
+const FAR_JUMP_SCREENS = 3
+
+/** A glide across many screens shows nothing but a blur, and on a big
+ * changeset it drags every body it passes into the page. Past a few screens
+ * the cut orients the reader just as well. */
+function isFarJump(pane: Element, node: Element): boolean {
+  const screen = pane.clientHeight
+  if (screen <= 0) return false
+  const gap = node.getBoundingClientRect().top - pane.getBoundingClientRect().top
+  return Math.abs(gap) > FAR_JUMP_SCREENS * screen
+}
+
 /**
  * Take the reader to something in the reading pane — a file card, a thread — and
  * run `arrived` once they are there.
@@ -63,8 +76,10 @@ export function glideTo(
   arrived?: (node: Element) => void,
   block: ScrollLogicalPosition = 'start',
 ): void {
-  const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
   const pane = node.closest('.reading-pane')
+  const still =
+    (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false) ||
+    (pane !== null && isFarJump(pane, node))
   const from = pane?.scrollTop
   const aim = () => node.scrollIntoView({ behavior: still ? 'instant' : 'smooth', block })
   aim()

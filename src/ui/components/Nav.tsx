@@ -7,7 +7,7 @@ import { fileAnchor, glideTo } from '../hooks.js'
 import type { ThreadItem } from '../threads.js'
 import { Icon } from './Icon.js'
 import { MarkBox } from './MarkBox.js'
-import { Parked } from './Parked.js'
+import { BIG_TREE_FILES, Parked } from './Parked.js'
 
 export type TreeDir = {
   kind: 'dir'
@@ -393,7 +393,7 @@ export function FileTree({
     )
 
   const rows = nodeRows(tree, 0)
-  if (rows.length <= TREE_CHUNK) return <>{rows}</>
+  if (files.length < BIG_TREE_FILES) return <>{rows}</>
   const chunks: ReactElement[] = []
   for (let i = 0; i < rows.length; i += TREE_CHUNK) {
     const run = rows.slice(i, i + TREE_CHUNK)
