@@ -7,6 +7,10 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.42.1] — 2026-12-21
+
 ### Fixed
 
 - A changeset of thousands of files no longer slows to a crawl as you read it.
@@ -1561,7 +1565,8 @@ shipped in it, written as a starting point rather than a history.
 - **Guided reading** — splitting a large change into an ordered sequence of small,
   reviewable sections — is designed but not built.
 
-[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.42.0...HEAD
+[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.42.1...HEAD
+[0.42.1]: https://github.com/DiffoHQ/diffo/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/DiffoHQ/diffo/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/DiffoHQ/diffo/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/DiffoHQ/diffo/compare/v0.39.0...v0.40.0
