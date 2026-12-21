@@ -40,6 +40,7 @@ import { canPreviewMarkdown, MarkdownPreview } from './MarkdownPreview.js'
 import { Menu, MenuItem } from './Menu.js'
 import { Overview, type OverviewStart } from './Overview.js'
 import { PaneBar, type PaneLayer } from './PaneBar.js'
+import { estimateBodyHeight, Parked } from './Parked.js'
 import { ReviewDone } from './ReviewDone.js'
 import { type LandedNotice, ReviewLanded } from './ReviewLanded.js'
 import { CommentBox, type ReviewActions, ThreadList } from './Threads.js'
@@ -1433,6 +1434,8 @@ export function ReadingPane({
   // loading, which also fills a viewport taller than the first batch.
   const paneRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
+  /** Each file body's last measured height, for `Parked`. */
+  const bodyHeights = useRef(new Map<string, number>()).current
   // biome-ignore lint/correctness/useExhaustiveDependencies: recreating it per batch is the point
   useEffect(() => {
     if (!hasMore || !onLoadMore) return
@@ -1930,22 +1933,35 @@ export function ReadingPane({
               }
             />
             {!isCollapsed && (
-              <FileBody
-                file={file}
-                delta={delta}
-                sinceReview={sinceReview}
-                handlers={handlers}
-                composerOpen={fileComposerFor === file.path}
-                onCloseComposer={() => setFileComposerFor(null)}
-                stub={stub}
-                onLoadDiff={() => setDiffLoaded((prev) => new Set(prev).add(file.path))}
-                part={part}
-                marks={marks}
-                whole={whole}
-                allHunks={scope === 'whole'}
-                onGoLayer={layer?.onGoLayer}
-                highlight={scope === 'highlights' ? layer?.highlights?.get(file.path) : undefined}
-              />
+              <Parked
+                root={paneRef}
+                heights={bodyHeights}
+                id={file.path}
+                className="file-body-slot"
+                estimate={estimateBodyHeight(file)}
+                pinned={
+                  selectedIn ||
+                  fileThreadCount + hunkThreadCount > 0 ||
+                  fileComposerFor === file.path
+                }
+              >
+                <FileBody
+                  file={file}
+                  delta={delta}
+                  sinceReview={sinceReview}
+                  handlers={handlers}
+                  composerOpen={fileComposerFor === file.path}
+                  onCloseComposer={() => setFileComposerFor(null)}
+                  stub={stub}
+                  onLoadDiff={() => setDiffLoaded((prev) => new Set(prev).add(file.path))}
+                  part={part}
+                  marks={marks}
+                  whole={whole}
+                  allHunks={scope === 'whole'}
+                  onGoLayer={layer?.onGoLayer}
+                  highlight={scope === 'highlights' ? layer?.highlights?.get(file.path) : undefined}
+                />
+              </Parked>
             )}
           </section>
         )

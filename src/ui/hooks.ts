@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 
 /** Is the page dark *right now*? An explicit `data-theme` on <html> wins; otherwise
  * the OS decides. Syntax tokens are inline styles, outside the CSS variables' reach,
@@ -29,6 +29,25 @@ export function useDarkMode(): boolean {
 
 export function fileAnchor(path: string): string {
   return `file-${path.replace(/[^a-zA-Z0-9_-]/g, '_')}`
+}
+
+/** Glides in flight. While one runs it owns the scroll position: it re-aims
+ * as the page grows under it, and a correction from anywhere else would cut
+ * the smooth scroll short and strand it. */
+let glides = 0
+const glideWatchers = new Set<() => void>()
+export const gliding = (): boolean => glides > 0
+function glideCount(delta: number): void {
+  const was = glides > 0
+  glides += delta
+  if (was !== glides > 0) for (const watch of glideWatchers) watch()
+}
+/** Whether a glide is in flight, as React state. */
+export function useGliding(): boolean {
+  return useSyncExternalStore((watch) => {
+    glideWatchers.add(watch)
+    return () => glideWatchers.delete(watch)
+  }, gliding)
 }
 
 /**
@@ -79,18 +98,30 @@ export function glideTo(
     })
     settling.observe(column)
   }
+  // The reader taking the scroll back mid-glide — wheel, touch, a key — is the
+  // one thing the landing below must respect.
+  let theyMoved = false
+  const tookOver = () => {
+    theyMoved = true
+  }
+  const takeovers = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
+  for (const type of takeovers) pane?.addEventListener(type, tookOver, { passive: true })
   let done = false
+  glideCount(1)
   const arrive = () => {
     if (done) return
     done = true
     settling?.disconnect()
-    // A smooth scroll that never ran — a throttled tab, a renderer that isn't
-    // painting — must not strand the reader on the wrong screen. Only that case is
-    // corrected: a pane that moved at all is a pane doing its job, even if the
-    // reader grabbed the wheel halfway and went somewhere else on purpose.
-    if (pane && pane.scrollTop === from) {
+    for (const type of takeovers) pane?.removeEventListener(type, tookOver)
+    // Land exactly where the reader was promised. A smooth scroll that never ran
+    // (a throttled tab), or one the page outgrew mid-flight, ends short of the
+    // target; an instant aim finishes it and is a no-op when the glide got
+    // there. Only a reader who took the scroll back is left alone.
+    if (pane && (!theyMoved || pane.scrollTop === from)) {
       node.scrollIntoView({ behavior: 'instant', block })
     }
+    // Only now, on the final position, may the bodies around the landing draw.
+    glideCount(-1)
     arrived?.(node)
   }
   // scrollend is the honest signal; the timer covers browsers without it, and is
