@@ -2,7 +2,7 @@
 
 A diff arrives in alphabetical order, which is almost never the order it should
 be read in. **Layers** are the agent's reading plan: the change split into a few
-layers, each with a title that says what it now makes true, a two-sentence
+layers, each with a title that says what it now makes true, a short
 summary, and the lines that belong to it. You read the titles first, then one
 layer at a time, and skip what the agent set aside as background.
 
@@ -263,8 +263,10 @@ reading the titles alone tells you what the change does:
 A title states only what the layer's lines show. Background and mechanical
 layers are titled plainly by what they hold: *Tests*, *Call sites and imports*.
 
-**The summary is two sentences**, about forty words: what was true before and
-what is true now, with the real values, then what follows from it. It follows
+**The summary is for someone who has not seen the code.** Short sentences,
+about sixty words at most: what was true before and what is true now, with the
+real values, then what follows from it. A rule comes with one concrete example,
+several checks come as a list, and a project term is explained or left out. It follows
 the guide's rule: it orients your reading and never pre-reviews it; no
 verdicts, nothing declared "fine". When a behaviour change is one nobody asked
 for, the summary says so.

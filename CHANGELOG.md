@@ -7,7 +7,12 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- Layer summaries are written for someone who has not seen the code: short
+  sentences, a concrete example when the layer is a rule, a list when it is
+  several checks, and project terms explained or left out. Titles drop
+  internal acronyms and code names too.
 
 ## [0.42.1] — 2026-12-21
 

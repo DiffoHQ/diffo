@@ -261,7 +261,7 @@ cat layers.json | diffo layers --stdin
 ```
 
 Splits the changeset into **layers**: each with a title that states what it
-now makes true, a two-sentence summary (a diagram when it helps), and the
+now makes true, a short, plain summary (a diagram when it helps), and the
 lines that belong to it. The reviewer reads one layer at a time; files no layer lists gather in a trailing
 *Since your review* layer until the agent re-posts. [Layers](/agents#layers)
 has the doctrine: when to suggest, how to title and order, what a summary may say.

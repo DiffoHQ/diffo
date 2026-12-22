@@ -1418,6 +1418,13 @@ describe('layers doctrine', () => {
     expect(layersNudge({})!).toContain(LAYERS.title)
   })
 
+  it('a title and a summary are written for someone who has not seen the code', () => {
+    expect(LAYERS.title).toMatch(/no internal acronym or code name/)
+    expect(LAYERS.summary).toMatch(/a teammate who has not seen this code/)
+    expect(LAYERS.summary).toMatch(/one concrete example/)
+    expect(LAYERS.summary).toMatch(/Say what a project term means/)
+  })
+
   it('one rule says what is background, under every preset', () => {
     expect(LAYERS.background).toMatch(
       /Tests, docs, styling, generated files, lockfiles and build wiring always go there/,
