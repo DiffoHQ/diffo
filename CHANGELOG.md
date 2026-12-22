@@ -7,6 +7,10 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.43.0] — 2026-12-22
+
 ### Changed
 
 - Layer summaries are written for someone who has not seen the code: short
@@ -1570,7 +1574,8 @@ shipped in it, written as a starting point rather than a history.
 - **Guided reading** — splitting a large change into an ordered sequence of small,
   reviewable sections — is designed but not built.
 
-[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.42.1...HEAD
+[Unreleased]: https://github.com/DiffoHQ/diffo/compare/v0.43.0...HEAD
+[0.43.0]: https://github.com/DiffoHQ/diffo/compare/v0.42.1...v0.43.0
 [0.42.1]: https://github.com/DiffoHQ/diffo/compare/v0.42.0...v0.42.1
 [0.42.0]: https://github.com/DiffoHQ/diffo/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/DiffoHQ/diffo/compare/v0.40.0...v0.41.0
