@@ -184,7 +184,7 @@ export function AgentConversation<C extends ConversationChange>({
                   </span>
                 </div>
                 <div className="cmt-body pending-reply" role="status" aria-label="with the agent">
-                  <span className="pending-dots">
+                  <span className={`pending-dots${canAsk ? ' pending-dots-live' : ''}`}>
                     <i />
                     <i />
                     <i />

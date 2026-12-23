@@ -87,11 +87,10 @@ function pane(threads: ReviewThread[], acts = actions()) {
 }
 
 describe('ThreadCard', () => {
-  it('a delivered thread says where the feedback is, and never claims to be typing', () => {
+  it('a delivered thread says where the feedback is, and its dots move', () => {
     const { unmount } = render(<ThreadCard thread={thread()} actions={actions()} working />)
     expect(screen.getByText(/with the agent/)).toBeTruthy()
-    expect(document.querySelector('.thread-message-pending .pending-dots')).toBeTruthy()
-    expect(document.querySelector('.pending-dots-live')).toBeNull()
+    expect(document.querySelector('.thread-message-pending .pending-dots-live')).toBeTruthy()
     unmount()
     render(<ThreadCard thread={thread()} actions={actions()} />)
     expect(screen.queryByText(/with the agent/)).toBeNull()
@@ -150,6 +149,8 @@ describe('ThreadCard', () => {
       <ThreadCard thread={thread({ state: 'sent' })} actions={actions()} queuePosition={2} />,
     )
     expect(screen.getByText('queued, #2 in line')).toBeTruthy()
+    expect(document.querySelector('.pending-dots')).toBeTruthy()
+    expect(document.querySelector('.pending-dots-live')).toBeNull()
     unmount()
     render(<ThreadCard thread={thread({ state: 'sent' })} actions={actions()} queuePosition={1} />)
     expect(screen.getByText('queued, next in line')).toBeTruthy()
