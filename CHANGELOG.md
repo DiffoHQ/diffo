@@ -7,7 +7,11 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
-Nothing yet.
+### Fixed
+
+- The three dots under a comment the agent is working on now bounce in turn,
+  so a long think no longer looks stuck. They hold still while the comment is
+  queued, and for anyone who asked their system for reduced motion.
 
 ## [0.43.0] — 2026-12-22
 

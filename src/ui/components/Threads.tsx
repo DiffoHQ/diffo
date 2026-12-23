@@ -166,7 +166,7 @@ function PendingReply({
               : "It keeps going back to the agent until it answers or dismisses it. Resolve it if you've let it go."}
           </span>
         ) : (
-          <span className="pending-dots">
+          <span className={`pending-dots${working ? ' pending-dots-live' : ''}`}>
             <i />
             <i />
             <i />
