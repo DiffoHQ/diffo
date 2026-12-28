@@ -90,6 +90,14 @@ describe('langForPath', () => {
   })
 })
 
+describe('tokenizeLines', () => {
+  it('colours Julia sources', async () => {
+    const tokens = await tokenizeLines(['# a comment', 'f(x) = x + 1'], 'src/Foo.jl', false)
+    expect(tokens?.[0]?.[0]?.explanation?.[0]?.scopes.at(-1)?.scopeName).toMatch(/comment/)
+    expect(new Set(tokens?.[1]?.map((t) => t.color)).size).toBeGreaterThan(1)
+  })
+})
+
 describe('patchLineKind', () => {
   const patch = (target: string) => [
     `diff --git a/${target} b/${target}`,
