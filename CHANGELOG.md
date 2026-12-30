@@ -7,6 +7,10 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 
 ## [Unreleased]
 
+### Added
+
+- Julia files (`.jl`) are syntax highlighted.
+
 ### Fixed
 
 - The three dots under a comment the agent is working on now bounce in turn,
