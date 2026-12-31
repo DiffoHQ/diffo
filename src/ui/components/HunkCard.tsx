@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
+import type { HunkAnchor } from '../../shared/anchors.js'
 import { highlightedRows } from '../../shared/layers.js'
 import type { LineRange, ReviewThread } from '../../shared/review.js'
 import { anchorSpan, type ThreadIntent } from '../../shared/review.js'
@@ -286,6 +287,7 @@ interface LineExtras {
    * range bracket's spine through the card row. */
   extraClass?: (lineIdx: number) => string
   onComment?: (lineIdx: number) => void
+  canComment?: (lineIdx: number) => boolean
   /** A click anywhere on a line makes it the focused line — the one `c` comments
    * on. Clearing is the card's job, when the hunk stops being selected. */
   onRowClick?: (lineIdx: number) => void
@@ -437,6 +439,7 @@ function UnifiedLines({
   extraFor,
   extraClass,
   onComment,
+  canComment,
   onRowClick,
   focusRow,
   onGutterDown,
@@ -465,7 +468,8 @@ function UnifiedLines({
             )
           }
           const extra = extraFor?.(i)
-          const down = gutterDown(onGutterDown, i)
+          const commentable = !canComment || canComment(i)
+          const down = commentable ? gutterDown(onGutterDown, i) : undefined
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: the hunk is keyed by content, so its rows never reorder
             <Fragment key={i}>
@@ -475,28 +479,30 @@ function UnifiedLines({
                 onClick={onRowClick ? () => onRowClick(i) : undefined}
               >
                 {onGutterTap ? (
-                  // One gutter on a phone: the number the line has where it lives
-                  // now (a removed line keeps its old one), with the add/remove
-                  // bar on its edge doing the marker column's job.
+                  // A single gutter leaves the same code column on every phone row.
                   <td className="line-no line-no-one">
-                    <button
-                      type="button"
-                      className="line-tap"
-                      aria-label={`select line ${line.newNo ?? line.oldNo ?? ''} to comment`}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onGutterTap(i)
-                      }}
-                    >
-                      {rangeStarts?.has(i) && <RangeGlyph />}
-                      {line.newNo ?? line.oldNo ?? ''}
-                    </button>
+                    {commentable ? (
+                      <button
+                        type="button"
+                        className="line-tap"
+                        aria-label={`select line ${line.newNo ?? line.oldNo ?? ''} to comment`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onGutterTap(i)
+                        }}
+                      >
+                        {rangeStarts?.has(i) && <RangeGlyph />}
+                        {line.newNo ?? line.oldNo ?? ''}
+                      </button>
+                    ) : (
+                      (line.newNo ?? line.oldNo ?? '')
+                    )}
                   </td>
                 ) : (
                   <>
                     <td className="line-no" onMouseDown={down}>
                       {rangeStarts?.has(i) && <RangeGlyph />}
-                      {onComment && <CommentButton onClick={() => onComment(i)} />}
+                      {onComment && commentable && <CommentButton onClick={() => onComment(i)} />}
                       {line.oldNo ?? ''}
                     </td>
                     <td className="line-no" onMouseDown={down}>
@@ -532,6 +538,7 @@ function SplitLines({
   extraFor,
   extraClass,
   onComment,
+  canComment,
   onRowClick,
   focusRow,
   onGutterDown,
@@ -556,6 +563,12 @@ function SplitLines({
   // rather than the row — crossing onto either half extends to that half's line.
   const enter = (idx: number | undefined) =>
     onLineEnter && idx !== undefined ? () => onLineEnter(idx) : undefined
+  const commentable = (idx: number | undefined): idx is number =>
+    idx !== undefined && (!canComment || canComment(idx))
+  const down = (idx: number | undefined) =>
+    commentable(idx) ? gutterDown(onGutterDown, idx) : undefined
+  const commentButton = (idx: number | undefined) =>
+    onComment && commentable(idx) && <CommentButton onClick={() => onComment(idx)} />
   return (
     <table className="hunk-lines hunk-lines-split">
       {/* table-layout: fixed sizes columns from the first row, and that row is the
@@ -609,14 +622,12 @@ function SplitLines({
                 {/* biome-ignore lint/a11y/useKeyWithClickEvents: a click only focuses the line; the keyboard path is j/k + c */}
                 <td
                   className="line-no"
-                  onMouseDown={row.left ? gutterDown(onGutterDown, row.left.idx) : undefined}
+                  onMouseDown={down(row.left?.idx)}
                   onMouseEnter={enter(row.left?.idx)}
                   onClick={click(row.left?.idx)}
                 >
                   {row.left && rangeStarts?.has(row.left.idx) && <RangeGlyph />}
-                  {onComment && row.left && (
-                    <CommentButton onClick={() => onComment(row.left!.idx)} />
-                  )}
+                  {commentButton(row.left?.idx)}
                   {row.left?.line.oldNo ?? ''}
                 </td>
                 {/* biome-ignore lint/a11y/useKeyWithClickEvents: a click only focuses the line; the keyboard path is j/k + c */}
@@ -637,14 +648,12 @@ function SplitLines({
                 {/* biome-ignore lint/a11y/useKeyWithClickEvents: a click only focuses the line; the keyboard path is j/k + c */}
                 <td
                   className="line-no"
-                  onMouseDown={row.right ? gutterDown(onGutterDown, row.right.idx) : undefined}
+                  onMouseDown={down(row.right?.idx)}
                   onMouseEnter={enter(row.right?.idx)}
                   onClick={click(row.right?.idx)}
                 >
                   {row.right && rangeStarts?.has(row.right.idx) && <RangeGlyph />}
-                  {onComment && row.right && (
-                    <CommentButton onClick={() => onComment(row.right!.idx)} />
-                  )}
+                  {commentButton(row.right?.idx)}
                   {row.right?.line.newNo ?? ''}
                 </td>
                 {/* biome-ignore lint/a11y/useKeyWithClickEvents: a click only focuses the line; the keyboard path is j/k + c */}
@@ -776,6 +785,8 @@ export function HunkCard({
   composeRequested = false,
   onComposeHandled,
   highlight,
+  commentMapping,
+  relatedThreads,
 }: {
   hunk: Hunk
   fresh?: boolean
@@ -802,6 +813,16 @@ export function HunkCard({
   onComposeHandled?: () => void
   /** The head-side lines this layer is about: lit, and the rest dimmed. */
   highlight?: readonly LineRange[]
+  relatedThreads?: ReadonlySet<string>
+  /** The displayed diff is derived from another file, whose anchors are persisted. */
+  commentMapping?: {
+    rangeFor: (
+      lines: DiffLine[],
+      from: number,
+      to: number,
+    ) => { anchor: HunkAnchor; firstIndex: number; lastIndex: number } | null
+    placements: ReadonlyMap<string, HunkAnchor>
+  }
 }) {
   // The open composer's range (anchor + free edge) and a drag still in flight.
   // The drag's press-point becomes the anchor, so the steppers and shift-click
@@ -837,6 +858,22 @@ export function HunkCard({
     if ((linesAbove?.length ?? 0) === 0 && (linesBelow?.length ?? 0) === 0) return hunk.lines
     return [...(linesAbove ?? []), ...hunk.lines, ...(linesBelow ?? [])]
   }, [linesAbove, linesBelow, hunk.lines])
+  const canComment = (idx: number) => !commentMapping || !!commentMapping.rangeFor(lines, idx, idx)
+  const placements = commentMapping?.placements
+  const positionedThreads = useMemo(
+    () =>
+      placements
+        ? threads.map((thread) => ({
+            ...thread,
+            anchor: placements.get(thread.id) ?? thread.anchor,
+          }))
+        : threads,
+    [threads, placements],
+  )
+  // Thread actions persist the raw anchor. Only row placement uses the mapped anchor.
+  const originals = placements && new Map(threads.map((thread) => [thread.id, thread]))
+  const originalThreads = (items: ReviewThread[]) =>
+    originals ? items.map((item) => originals.get(item.id)!) : items
   const tokens = useLineTokens(lines, hunk.path)
   const ranges = useMemo(() => intralineRanges(lines), [lines])
   const litRows = useMemo(
@@ -891,7 +928,11 @@ export function HunkCard({
       }
     : undefined
   const onLineEnter = drag
-    ? (idx: number) => setDrag((d) => (d && d.end !== idx ? { ...d, end: idx } : d))
+    ? (idx: number) => {
+        if (canComment(idx)) {
+          setDrag((d) => (d && d.end !== idx ? { ...d, end: idx } : d))
+        }
+      }
     : undefined
   // A tap on a number: the first picks the line, the next stretches the pick
   // to the tapped line, and tapping a lone picked line again lets it go. With
@@ -899,6 +940,7 @@ export function HunkCard({
   const onGutterTap =
     phone && reviewActions
       ? (idx: number) => {
+          if (!canComment(idx)) return
           if (compose) {
             setCompose({ at: compose.at, edge: idx })
             return
@@ -909,7 +951,7 @@ export function HunkCard({
         }
       : undefined
 
-  const lineThreads = threadsByLine(lines, threads)
+  const lineThreads = threadsByLine(lines, positionedThreads)
   // Under the "lines" view only the lit lines and a little context show; the
   // rest fold into bands. Unfolded runs are kept hunk-relative, so expanding
   // context above (which shifts every index) does not refold them.
@@ -918,8 +960,11 @@ export function HunkCard({
   const onUnfold = (idxs: number[]) =>
     setUnfolded((prev) => new Set([...prev, ...idxs.map((i) => i - above)]))
   const strayThreads = lineThreads.get(-1) ?? []
-  const rangeRows = useMemo(() => rangedRows(lines, threads), [lines, threads])
-  const rangeStarts = useMemo(() => rangeStartRows(lines, threads), [lines, threads])
+  const rangeRows = useMemo(() => rangedRows(lines, positionedThreads), [lines, positionedThreads])
+  const rangeStarts = useMemo(
+    () => rangeStartRows(lines, positionedThreads),
+    [lines, positionedThreads],
+  )
   // Hovering a range thread's card lights the rows it spans — the card sits under
   // the range's last line, and this is what ties it back to the rest of them. The
   // idx names which thread-row is hovered, so its own spine can light up too.
@@ -946,23 +991,21 @@ export function HunkCard({
 
   const composerFor = (span: ComposeRange): ReactNode => {
     if (!reviewActions) return null
-    const anchor = anchorForRange(hunk.id, hunk.path, lines, span.at, span.edge)
-    if (!anchor) return null
+    const mapped = commentMapping?.rangeFor(lines, span.at, span.edge)
+    if (commentMapping && !mapped) return null
+    const first = mapped?.firstIndex ?? Math.min(span.at, span.edge)
+    const last = mapped?.lastIndex ?? Math.max(span.at, span.edge)
+    const displayAnchor = anchorForRange(hunk.id, hunk.path, lines, first, last)
+    const anchor = mapped?.anchor ?? displayAnchor
+    if (!anchor || !displayAnchor) return null
     const base = hunk.path.slice(hunk.path.lastIndexOf('/') + 1)
-    const label = `${base}:${anchorSpan(anchor)}`
+    const label = `${base}:${anchorSpan(displayAnchor)}`
     const anchorFor = (wide: boolean) => (wide ? ({ kind: 'changeset' } as const) : anchor)
     return (
       <CommentBox
         {...(phone
           ? {
-              quote: (
-                <QuotedLines
-                  lines={lines}
-                  tokens={tokens}
-                  from={Math.min(span.at, span.edge)}
-                  to={Math.max(span.at, span.edge)}
-                />
-              ),
+              quote: <QuotedLines lines={lines} tokens={tokens} from={first} to={last} />,
             }
           : {})}
         title={`Comment on ${label}`}
@@ -971,9 +1014,12 @@ export function HunkCard({
           label,
           canWiden: true,
           adjust: {
-            up: span.edge > 0 ? () => setCompose({ at: span.at, edge: span.edge - 1 }) : undefined,
+            up:
+              span.edge > 0 && canComment(span.edge - 1)
+                ? () => setCompose({ at: span.at, edge: span.edge - 1 })
+                : undefined,
             down:
-              span.edge < lines.length - 1
+              span.edge < lines.length - 1 && canComment(span.edge + 1)
                 ? () => setCompose({ at: span.at, edge: span.edge + 1 })
                 : undefined,
           },
@@ -1024,7 +1070,8 @@ export function HunkCard({
             onMouseLeave={spanned.size > 0 ? () => setHover(null) : undefined}
           >
             <ThreadList
-              threads={items}
+              threads={originalThreads(items)}
+              relatedThreads={relatedThreads}
               actions={reviewActions}
               agentConnected={agentConnected}
               workingOn={workingOn}
@@ -1096,6 +1143,7 @@ export function HunkCard({
           onComment={reviewActions ? (idx) => setCompose({ at: idx, edge: idx }) : undefined}
           onRowClick={reviewActions ? setFocusLine : undefined}
           focusRow={focusLine}
+          canComment={canComment}
           onGutterDown={onGutterDown}
           onLineEnter={onLineEnter}
           selRows={selRows}
@@ -1118,6 +1166,7 @@ export function HunkCard({
           // picks it, as a tap on its number does.
           onRowClick={onGutterTap ?? (reviewActions ? setFocusLine : undefined)}
           focusRow={focusLine}
+          canComment={canComment}
           onGutterDown={onGutterDown}
           onLineEnter={onLineEnter}
           selRows={selRows}
@@ -1146,7 +1195,7 @@ export function HunkCard({
         )}
       {strayThreads.length > 0 && reviewActions && (
         <ThreadList
-          threads={strayThreads}
+          threads={originalThreads(strayThreads)}
           actions={reviewActions}
           agentConnected={agentConnected}
           workingOn={workingOn}

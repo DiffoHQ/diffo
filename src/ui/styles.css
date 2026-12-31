@@ -3540,6 +3540,10 @@ body {
   }
 }
 
+.patch-view-btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .file-preview-btn:hover {
   border-color: var(--ink-3);
   color: var(--ink);
@@ -12096,7 +12100,8 @@ button.ask-mark {
   white-space: nowrap;
 }
 
-.file-whole[aria-pressed="true"] {
+.file-whole[aria-pressed="true"],
+.patch-view-btn[aria-pressed="true"] {
   color: var(--ink);
   border-color: var(--ink-3);
 }

@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { PatchViewResult } from '../../shared/patch-view.js'
 import {
   type Anchor,
   isPublic,
@@ -41,6 +42,7 @@ import { Menu, MenuItem } from './Menu.js'
 import { Overview, type OverviewStart } from './Overview.js'
 import { PaneBar, type PaneLayer } from './PaneBar.js'
 import { estimateBodyHeight, Parked } from './Parked.js'
+import { PatchedSource, PatchView } from './PatchView.js'
 import { ReviewDone } from './ReviewDone.js'
 import { type LandedNotice, ReviewLanded } from './ReviewLanded.js'
 import { CommentBox, type ReviewActions, ThreadList } from './Threads.js'
@@ -672,8 +674,10 @@ function FileHeader({
   onComment,
   onToggleFileViewed,
   onExplore,
+  patchToggle,
 }: {
   file: FileChange
+  patchToggle?: ReactNode
   /** Open the whole file in the file explorer. */
   onExplore?: () => void
   viewed?: ReadonlySet<string>
@@ -804,6 +808,7 @@ function FileHeader({
           Whole file
         </button>
       )}
+      {patchToggle}
       {canPreviewMarkdown(file) && (
         <button
           type="button"
@@ -1123,6 +1128,7 @@ export function FileBody({
   allHunks = false,
   onGoLayer,
   highlight,
+  patchPreview,
 }: {
   file: FileChange
   delta: LiveDelta
@@ -1143,6 +1149,7 @@ export function FileBody({
   allHunks?: boolean
   onGoLayer?: (index: number) => void
   highlight?: readonly LineRange[]
+  patchPreview?: PatchViewResult
 }) {
   // Deleted files have no head side to read context from; everything else expands.
   const expandable = file.status !== 'deleted' && file.kind === 'text'
@@ -1206,6 +1213,19 @@ export function FileBody({
       )}
     </div>
   )
+  if (patchPreview) {
+    return (
+      <>
+        {fileSection}
+        <PatchedSource
+          result={patchPreview}
+          rawFile={file}
+          viewMode={handlers.viewMode ?? 'unified'}
+          comments={comments}
+        />
+      </>
+    )
+  }
   if (stub !== null) {
     return (
       <>
@@ -1892,7 +1912,7 @@ export function ReadingPane({
         const part = layer?.parts?.get(file.path)
         const marks = layer?.marks?.get(file.path)
         const whole = part !== undefined && wholeFiles.has(file.path)
-        return (
+        const renderFile = (patchToggle?: ReactNode, patchPreview?: PatchViewResult) => (
           <section
             key={file.path}
             id={fileAnchor(file.path)}
@@ -1900,6 +1920,7 @@ export function ReadingPane({
           >
             <FileHeader
               file={file}
+              patchToggle={patchToggle}
               viewed={handlers.viewed}
               collapsed={isCollapsed}
               onToggle={() => handlers.onToggleCollapsed?.(file.path)}
@@ -1951,6 +1972,7 @@ export function ReadingPane({
               >
                 <FileBody
                   file={file}
+                  patchPreview={patchPreview}
                   delta={delta}
                   sinceReview={sinceReview}
                   handlers={handlers}
@@ -1968,6 +1990,21 @@ export function ReadingPane({
               </Parked>
             )}
           </section>
+        )
+        if (file.kind !== 'text' || !file.path.endsWith('.patch')) return renderFile()
+        const composeHunk = comments?.composeHunkId
+        const composeIn = composeHunk && file.hunks.some((hunk) => hunk.id === composeHunk)
+        return (
+          <PatchView
+            key={JSON.stringify([file.path, file.rev, file.hunks.map((hunk) => hunk.id)])}
+            file={file}
+            jumpTarget={composeIn ? `compose:${composeHunk}` : selectedIn ? selectedId : undefined}
+            onReveal={() => {
+              if (isCollapsed) handlers.onToggleCollapsed?.(file.path)
+            }}
+          >
+            {renderFile}
+          </PatchView>
         )
       })}
       {hasMore && (

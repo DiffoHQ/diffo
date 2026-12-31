@@ -125,6 +125,7 @@ import {
 } from './git.js'
 import { IdleMonitor, resolveIdleTimeoutMs } from './idle.js'
 import { maintainLanded } from './landed.js'
+import { buildPatchView, patchText } from './patch-view.js'
 import {
   describeLeg,
   type PublicLegOutcome,
@@ -3704,6 +3705,33 @@ export function createApp(
       throw err
     }
   }
+
+  app.get('/api/patch-view', async (c) => {
+    const path = c.req.query('path')
+    const oldPath = c.req.query('oldPath') ?? path
+    const rev = c.req.query('rev')
+    if (!path?.endsWith('.patch') || !oldPath?.endsWith('.patch')) {
+      return c.json({ error: 'Patch View requires a .patch file' }, 400)
+    }
+    const head = await treeFor('head', rev)
+    if ('error' in head) return c.json({ error: head.error }, head.status)
+    const base = rev ? { ref: `${rev}^` } : await treeFor('base', undefined)
+    if ('error' in base) return c.json({ error: base.error }, base.status)
+    const readAt = (ref: string) => (name: string) =>
+      patchText(getBaseFileBytes(ctx.root, ref, name))
+    const readBase = base.ref ? readAt(base.ref) : () => null
+    const readHead = head.ref
+      ? readAt(head.ref)
+      : (name: string) => patchText(getHeadFileBytes(ctx.root, name))
+    try {
+      return c.json(await buildPatchView(path, readBase, readHead, c.req.raw.signal, oldPath))
+    } catch (error) {
+      return c.json(
+        { error: error instanceof Error ? error.message : 'Could not open Patch View' },
+        422,
+      )
+    }
+  })
 
   // Where a name is defined and used across the whole repository, not just the
   // changeset — the symbol card's "Definition" and "Whole repo". `?from=` and
