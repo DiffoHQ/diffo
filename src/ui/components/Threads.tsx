@@ -453,8 +453,10 @@ export function ThreadCard({
   links,
   asides,
   inExplorer = false,
+  relatedSource = false,
 }: {
   thread: ReviewThread
+  relatedSource?: boolean
   actions: ReviewActions
   /** Drawn inside the file explorer, under the very lines it is about: the
    * frozen snapshot would only repeat them. */
@@ -1066,6 +1068,14 @@ export function ThreadCard({
             {publicThread ? 'PR comment' : 'Private'}
           </span>
         )}
+        {relatedSource && (
+          <span
+            className="thread-where"
+            title="Shown beside related code. The original patch anchor is retained."
+          >
+            Related source
+          </span>
+        )}
         {thread.anchor.kind === 'line' && links ? (
           <button
             type="button"
@@ -1601,8 +1611,10 @@ export function ThreadList({
   gone = false,
   links,
   inExplorer = false,
+  relatedThreads,
 }: {
   threads: ReviewThread[]
+  relatedThreads?: ReadonlySet<string>
   actions: ReviewActions
   inExplorer?: boolean
   showContext?: boolean
@@ -1628,6 +1640,7 @@ export function ThreadList({
     <ThreadCard
       key={t.id}
       thread={t}
+      relatedSource={relatedThreads?.has(t.id)}
       actions={actions}
       showContext={showContext}
       agentConnected={agentConnected}

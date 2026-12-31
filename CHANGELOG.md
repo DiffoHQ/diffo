@@ -10,6 +10,8 @@ Until 1.0, minor versions may break things. When they do, the entry says how to 
 ### Added
 
 - Julia files (`.jl`) are syntax highlighted.
+- Switch to Patch View in the reading pane to see the original patch and
+  leave inline comments on its lines.
 
 ### Fixed
 
